@@ -1,0 +1,93 @@
+# claude-tmux
+
+A Claude Code plugin (`tmux`) that opens tmux panes and windows next to the pane Claude is running in. Use it to start another `claude` with a prompt, effort level or model, or to run any shell command, without leaving the conversation.
+
+It adds two slash commands: `/tmux:t-pane` and `/tmux:t-window`. Plain `/t-pane` and `/t-window` also work when no other plugin uses those names.
+
+## Install
+
+```
+/plugin marketplace add tinetti/claude-plugins
+/plugin install tmux@tinetti
+```
+
+Requirements: tmux, and bash 3.2 or later (the stock macOS `/bin/bash` is fine). Claude Code has to be running inside tmux.
+
+## Examples
+
+| You type | What opens |
+| --- | --- |
+| `/t-pane /mr:review 123 xhigh` | A right-hand split running `claude "/mr:review 123 xhigh"` |
+| `/t-pane --low` | A right-hand split running `claude --effort low` |
+| `/t-pane vi ~/Desktop/f.txt` | A right-hand split running `vi` on that file |
+| `/t-window --new reviews --opus /mr:review 9` | A new window named `reviews` running `claude --model opus "/mr:review 9"` |
+
+Focus stays in your current pane unless you pass `--focus`.
+
+## /t-pane
+
+```
+/t-pane [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable]
+        [--below | --window [--name <n>]] [--focus] [--dry-run] [--] [payload ...]
+```
+
+Options come first. The first word that is not an option starts the payload, and everything after it, including words that look like flags, belongs to the payload. The payload decides the mode:
+
+- **claude mode**: there is no payload, or its first word starts with `/`. A new `claude` starts, and the payload words are joined into its prompt.
+- **shell mode**: anything else, or anything after `--`. The payload words run as a command, exactly as received and without a shell.
+
+| Flag | Effect |
+| --- | --- |
+| `--low` `--medium` `--high` `--xhigh` `--max` | `claude --effort <level>`. claude mode only. |
+| `--opus` `--sonnet` `--haiku` `--fable` | `claude --model <name>`. claude mode only. |
+| (default) | Split to the right of the current pane. |
+| `--below` | Split below the current pane. |
+| `--window` | Open a new window right after the current one. |
+| `--name <n>` | Name the new window. Needs `--window`. |
+| `--focus` | Move focus to the new pane or window. |
+| `--` | Force shell mode, for example `/t-pane -- /usr/bin/top`. |
+| `--dry-run` | Print the tmux command instead of running it. |
+
+The new pane always opens next to the pane Claude is running in (`$TMUX_PANE`), even if you switch panes while the command runs. It starts in Claude's working directory, which follows worktree switches. The child `claude` runs without `CLAUDECODE` set, so it is not treated as a nested session. It does not inherit the parent's model, effort or permission mode; pass flags for those.
+
+`--below` and `--window` together are an error, as are effort or model flags with a shell payload.
+
+## /t-window
+
+```
+/t-window --rename <name>
+/t-window --new [name] [t-pane flags] [--] [payload ...]
+```
+
+- `--rename <name>` renames the window that holds Claude's pane.
+- `--new` is `/t-pane --window`. If the next word does not start with `/` or `-`, it becomes the window name. A shell payload therefore needs a name or `--` in front of it: `/t-window --new edit vi f.txt` or `/t-window --new -- vi f.txt`. Window names cannot start with `-`.
+
+Both accept `--dry-run` as the first word.
+
+## Quoting caveat
+
+Claude Code pastes your arguments into a shell command line, so that shell splits them on spaces and expands `~`, globs and `$(...)`. That is why `vi ~/Desktop/f.txt` works. It also means a prompt containing `'`, `"`, `;`, `*` or `$(` can be split or expanded before t-pane sees it. Keep prompts to plain words, or escape such characters yourself.
+
+## Outside tmux
+
+When `$TMUX_PANE` is not set, both commands print `error: not inside tmux` and do nothing.
+
+## Development
+
+```
+just test-dry-run      # argv and exit-code cases, under the shebang bash and /bin/bash 3.2
+just test-integration  # real panes on a throwaway tmux server (tmux -L), never your own
+just lint              # shellcheck bin/*  (brew install shellcheck)
+just test              # all three
+claude plugin validate .
+```
+
+Load a working copy without installing it: `claude --plugin-dir .`
+
+Observed while building (Claude Code `-p` headless mode, `claude --plugin-dir`):
+
+- `/tmux:t-pane --dry-run --low` ran its script through `!` injection with the `allowed-tools` pattern as written, and the model echoed the line.
+- When the script exits non-zero (`/tmux:t-pane --bogus`), Claude Code aborts the command with `Shell command failed for pattern ...` but still shows the script's output, including the error line and usage. So errors keep exit code 2 and no `T_PANE_REPORT` workaround is needed.
+- Not yet checked: the same behaviour in an interactive session, and whether `allowed-tools` avoids a permission prompt outside auto mode. Phase 2's smoke test covers both.
+
+tmux 3.7 refuses a pane id as the `-t` of `new-window` ("can't specify pane here"), so `--window` first looks up the window that holds `$TMUX_PANE`. `--dry-run` shows that lookup as a literal `$(tmux display-message ...)` instead of running it.

@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# t-window: rename the window holding $TMUX_PANE, or open a new window via `t-pane --window`.
+set -euo pipefail
+
+usage='usage: t-window [--dry-run] --rename <name> | [--dry-run] --new [name] [t-pane flags] [--] [/command args | shell command]'
+
+die() {
+    printf 't-window: error: %s\n%s\n' "$1" "$usage"
+    exit 2
+}
+
+dry=0
+if [ "${1:-}" = --dry-run ]; then
+    dry=1
+    shift
+fi
+[ $# -gt 0 ] || die "no action given"
+
+case "$1" in
+    --rename)
+        shift
+        [ $# -gt 0 ] || die "--rename needs a name"
+        IFS=' '
+        name="$*"
+        [ -n "${TMUX_PANE:-}" ] || die "not inside tmux"
+        argv=(tmux rename-window -t "$TMUX_PANE" "$name")
+        if [ "$dry" = 1 ]; then
+            line=$(printf '%q ' "${argv[@]}")
+            printf '%s\n' "${line% }"
+            exit 0
+        fi
+        "${argv[@]}"
+        printf 't-window: renamed window to %s\n' "$name"
+        ;;
+    --new)
+        shift
+        args=(--window)
+        [ "$dry" = 0 ] || args+=(--dry-run)
+        case "${1:-}" in
+            '' | /* | -*) ;;
+            *)
+                args+=(--name "$1")
+                shift
+                ;;
+        esac
+        exec "$(dirname "$0")/t-pane" "${args[@]}" "$@"
+        ;;
+    *) die "unknown flag $1" ;;
+esac
