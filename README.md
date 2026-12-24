@@ -50,6 +50,8 @@ Options come first. The first word that is not an option starts the payload, and
 
 The new pane always opens next to the pane Claude is running in (`$TMUX_PANE`), even if you switch panes while the command runs. It starts in Claude's working directory, which follows worktree switches. The child `claude` runs without `CLAUDECODE` set, so it is not treated as a nested session. It does not inherit the parent's model, effort or permission mode; pass flags for those.
 
+When a child `claude` exits, its pane or window stays open as a dead pane (tmux's `remain-on-exit`), so you can read its last output. Close it with `prefix x`. Shell-mode panes close when their command exits, as usual.
+
 `--below` and `--window` together are an error, as are effort or model flags with a shell payload.
 
 ## /t-window

@@ -79,7 +79,9 @@ argv+=(-c "$PWD")
 [ -z "$name" ] || argv+=(-n "$name")
 
 if [ "$mode" = claude ]; then
-    argv+=(env -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION claude)
+    # -P prints the new pane id so it can be marked remain-on-exit: when claude exits the
+    # pane stays (dead) until killed with prefix-x.
+    argv+=(-P -F '#{pane_id}' env -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION claude)
     [ -z "$effort" ] || argv+=(--effort "$effort")
     [ -z "$model" ] || argv+=(--model "$model")
     IFS=' '
@@ -97,11 +99,20 @@ if [ "$dry" = 1 ]; then
         lookup="\$(tmux display-message -p -t $(printf '%q' "$TMUX_PANE") '#{window_id}')"
         line=${line/@WINDOW@/$lookup}
     fi
+    if [ "$mode" = claude ]; then
+        fmt_q='\#\{pane_id\}' fmt="'#{pane_id}'"
+        line="pane=\$(${line/"$fmt_q"/$fmt}) && tmux set-option -p -t \"\$pane\" remain-on-exit on"
+    fi
     printf '%s\n' "$line"
     exit 0
 fi
 
-"${argv[@]}"
+if [ "$mode" = claude ]; then
+    pane=$("${argv[@]}")
+    tmux set-option -p -t "$pane" remain-on-exit on
+else
+    "${argv[@]}"
+fi
 kind='split'
 if [ "$layout" = window ]; then kind=window; fi
 printf 't-pane: opened %s in new %s: %s\n' "$mode" "$kind" "$what"
