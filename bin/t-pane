@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# t-pane: open a tmux split (or window) next to $TMUX_PANE, running claude or a shell command.
+# Grammar C: leading --flags are options; then `--` forces shell mode, an empty payload or one
+# starting with `/` is claude mode, anything else is shell mode.
+set -euo pipefail
+
+usage='usage: t-pane [--dry-run] [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable] [--below | --window [--name <n>]] [--focus] [--] [/command args | shell command]'
+
+# Errors go to stdout so `!` injection carries them into the conversation.
+die() {
+    printf 't-pane: error: %s\n%s\n' "$1" "$usage"
+    exit 2
+}
+
+effort='' model='' layout=split name='' focus=0 dry=0 force_shell=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --dry-run) dry=1 ;;
+        --low | --medium | --high | --xhigh | --max) effort=${1#--} ;;
+        --opus | --sonnet | --haiku | --fable) model=${1#--} ;;
+        --below | --window)
+            want=${1#--}
+            [ "$layout" = split ] || [ "$layout" = "$want" ] || die "--below and --window cannot be combined"
+            layout=$want
+            ;;
+        --name)
+            if [ $# -lt 2 ] || [ -z "$2" ] || [ "${2#-}" != "$2" ]; then
+                die "--name needs a value"
+            fi
+            name=$2
+            shift
+            ;;
+        --focus) focus=1 ;;
+        --)
+            force_shell=1
+            shift
+            break
+            ;;
+        -*) die "unknown flag $1" ;;
+        *) break ;;
+    esac
+    shift
+done
+
+[ -z "$name" ] || [ "$layout" = window ] || die "--name requires --window"
+
+if [ "$force_shell" = 1 ]; then
+    [ $# -gt 0 ] || die "-- needs a shell command after it"
+    mode=shell
+elif [ $# -eq 0 ] || [ "${1#/}" != "$1" ]; then
+    mode=claude
+else
+    mode=shell
+fi
+
+if [ "$mode" = shell ]; then
+    for flag in "$effort" "$model"; do
+        [ -z "$flag" ] || die "--$flag applies only to claude (payload '$1' is a shell command)"
+    done
+fi
+
+[ -n "${TMUX_PANE:-}" ] || die "not inside tmux"
+
+# new-window rejects a pane as -t ("can't specify pane here"), so insert after the
+# window holding $TMUX_PANE. Dry-run never calls tmux and prints the lookup instead.
+winref=@WINDOW@
+if [ "$layout" = window ]; then
+    if [ "$dry" = 0 ]; then
+        winref=$(tmux display-message -p -t "$TMUX_PANE" '#{window_id}') || winref=''
+        # display-message exits 0 with no output for a dead pane.
+        [ -n "$winref" ] || die "pane $TMUX_PANE no longer exists"
+    fi
+    argv=(tmux new-window -a -t "$winref")
+elif [ "$layout" = below ]; then
+    argv=(tmux split-window -t "$TMUX_PANE" -v)
+else
+    argv=(tmux split-window -t "$TMUX_PANE" -h)
+fi
+[ "$focus" = 1 ] || argv+=(-d)
+# tmux expands formats in -c and -n; #{l:##} is a literal `#`.
+hash='#{l:##}'
+argv+=(-c "${PWD//'#'/$hash}")
+[ -z "$name" ] || argv+=(-n "${name//'#'/$hash}")
+argv+=(--)
+
+if [ "$mode" = claude ]; then
+    # The pane marks itself remain-on-exit before claude starts, so even an instant exit
+    # leaves it (dead) until killed with prefix-x.
+    # shellcheck disable=SC2016 # expanded by the pane's sh, not here
+    argv+=(sh -c 'tmux set-option -p -t "$TMUX_PANE" remain-on-exit on; exec "$@"' t-pane)
+    argv+=(env -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION claude)
+    [ -z "$effort" ] || argv+=(--effort "$effort")
+    [ -z "$model" ] || argv+=(--model "$model")
+    IFS=' '
+    [ $# -eq 0 ] || argv+=("$*")
+    what=${*:-claude}
+else
+    # tmux hands a lone argument to a shell; `env` makes it two, so it is executed directly.
+    [ $# -gt 1 ] || argv+=(env)
+    argv+=("$@")
+    what="$*"
+fi
+
+# tmux takes an argument's trailing `;` as its own command separator unless escaped.
+for i in "${!argv[@]}"; do
+    case "${argv[i]}" in *';') argv[i]="${argv[i]%;}\\;" ;; esac
+done
+
+if [ "$dry" = 1 ]; then
+    line=$(printf '%q ' "${argv[@]}")
+    line=${line% }
+    if [ "$layout" = window ]; then
+        lookup="\$(tmux display-message -p -t $(printf '%q' "$TMUX_PANE") '#{window_id}')"
+        line=${line/@WINDOW@/$lookup}
+    fi
+    printf '%s\n' "$line"
+    exit 0
+fi
+
+"${argv[@]}"
+kind='split'
+if [ "$layout" = window ]; then kind=window; fi
+printf 't-pane: opened %s in new %s: %s\n' "$mode" "$kind" "$what"

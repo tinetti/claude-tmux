@@ -1,0 +1,253 @@
+{
+  "projectName": "claude-tmux",
+  "slug": "claude-tmux",
+  "date": "2026-12-24",
+  "status": "Approved",
+  "supersedes": null,
+  "gates": {
+    "dimensions": [
+      {
+        "key": "problem",
+        "label": "Problem Clarity",
+        "status": "ready",
+        "evidence": "User confirmed the pain is the manual split → cd → `claude --effort …` → wait → paste-prompt sequence every time they spin up an agent or editor pane from inside a Claude session."
+      },
+      {
+        "key": "goals",
+        "label": "Goal Definition",
+        "status": "ready",
+        "evidence": "Three confirmed goals: each of the four examples is one typed line, panes open right in the launching cwd with focus unchanged, and child flags never touch the parent's model/effort."
+      },
+      {
+        "key": "criteria",
+        "label": "Success Criteria",
+        "status": "ready",
+        "evidence": "Confirmed checks: `just test-dry-run`/`test-integration` with PASS-line floors, `shellcheck bin/*`, `claude plugin validate` for the plugin and an origin/main marketplace checkout, plus one named manual smoke test."
+      },
+      {
+        "key": "scope",
+        "label": "Scope Boundaries",
+        "status": "ready",
+        "evidence": "User chose launch + window ops only (t-pane; t-window --rename/--new), cwd-only inheritance, own repo; list/kill/collect, inheritance of model/effort/mode, hook mode and the old fork plugin are explicitly out."
+      },
+      {
+        "key": "consistency",
+        "label": "Consistency",
+        "status": "ready",
+        "evidence": "Grammar C resolves the claude-vs-shell ambiguity (`--` forces shell; effort/model flags with a shell payload are an error), and the probe showed `claude \"/help\"` runs the slash command, so no send-keys path is needed."
+      }
+    ]
+  },
+  "problem": [
+    "Spinning up a parallel Claude session or an editor beside the current one takes 4–5 manual steps: split the tmux pane, cd to the same directory or worktree, type `claude --effort low` (or similar), wait for it to boot, then paste the initial prompt such as `/mr:review 123 xhigh`. Changing effort in the current session to get a cheap side session is not an option, because it alters the session already in use.",
+    "The existing tinetti tmux plugin is stale, unpushed fork history (origin's tinetti/claude-plugins was reset to a waybill-only marketplace) and only makes Claude tmux-aware; nothing launches panes. The user already has a tmux-pane-state.sh hook that paints each Claude pane's working/waiting/attention state on its border, so spawned panes get status visibility for free."
+  ],
+  "goals": [
+    "Each of the four target invocations — `/t-pane /mr:review 123 xhigh`, `/t-pane --low`, `/t-pane vi ~/Desktop/file.txt`, `/t-window --rename tmux-plugin-ideation` — completes in one typed line instead of 4–5 manual steps.",
+    "New panes open split to the right in the launching pane's current directory, and focus stays in the launching pane (overridable with --below, --window, --focus).",
+    "A spawned claude never changes the parent session's model or effort; --low/--opus etc. apply only to the child."
+  ],
+  "successCriteria": [
+    {
+      "criterion": "Dry-run argv is correct for every grammar case: the four target examples, bare `/t-pane`, `--` forcing shell, --below, --window, --focus, model flags, combined model+effort, effort flag with a shell payload (error), outside tmux (error), and $PWD differing from the pane's path (cwd = $PWD). Each case prints `PASS: <case-id>`.",
+      "check": {
+        "cmd": "just test-dry-run | tee /dev/stderr | grep -c '^PASS:' | awk '$1>=12{ok=1} END{exit !ok}'",
+        "expect": "exits 0 (recipe passes and at least 12 PASS lines)"
+      }
+    },
+    {
+      "criterion": "Real tmux on an isolated `tmux -L` socket: a split creates exactly one new pane, in the launching cwd, running the payload; the originating pane stays active; the split targets $TMUX_PANE even when another pane is active; t-window --rename and --new act on that server. The recipe fails (never skips) when tmux is absent and prints `PASS: <case-id>` per assertion.",
+      "check": {
+        "cmd": "just test-integration | tee /dev/stderr | grep -c '^PASS:' | awk '$1>=6{ok=1} END{exit !ok}'",
+        "expect": "exits 0 (recipe passes and at least 6 PASS lines)"
+      }
+    },
+    {
+      "criterion": "The bin/ launcher scripts pass shellcheck.",
+      "check": {
+        "cmd": "shellcheck bin/*",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "The plugin manifest and command files are valid.",
+      "check": {
+        "cmd": "claude plugin validate .",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "The tinetti marketplace on origin/main lists the `tmux` plugin (github source tinetti/claude-tmux) next to waybill.",
+      "check": {
+        "cmd": "git -C ~/Projects/claude-plugins fetch -q origin && git -C ~/Projects/claude-plugins show origin/main:.claude-plugin/marketplace.json | jq -e '.plugins[] | select(.name==\"tmux\" and .source.repo? == \"tinetti/claude-tmux\")'",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "The origin/main marketplace validates.",
+      "check": {
+        "cmd": "rm -rf /tmp/cp-main && git -C ~/Projects/claude-plugins worktree add -f --detach /tmp/cp-main origin/main >/dev/null && claude plugin validate /tmp/cp-main; rc=$?; git -C ~/Projects/claude-plugins worktree remove --force /tmp/cp-main; exit $rc",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "In a real Claude session inside tmux, `/t-pane /mr:review <n> xhigh` and `/t-pane --low` open a right-hand pane running claude with the prompt / effort, and the parent session's effort is unchanged.",
+      "check": {
+        "judgment": "User runs both commands after installing from the marketplace and eyeballs the new panes and the parent's statusline effort."
+      }
+    }
+  ],
+  "scope": {
+    "mvp": [
+      {
+        "item": "bin/t-pane: grammar C parser (leading flags → options; payload starting with `/` or empty → claude; otherwise shell; `--` forces shell) with effort flags --low|--medium|--high|--xhigh|--max, model flags --opus|--sonnet|--haiku|--fable, layout flags --below|--window [--name <n>]|--focus, and --dry-run printing the tmux argv; launching cwd is $PWD of the invoking shell (Claude's working directory, so worktrees switched via EnterWorktree / /wt are honoured)",
+        "reason": "Every target example depends on it; dry-run makes it testable without tmux side effects."
+      },
+      {
+        "item": "Launch via `tmux split-window -t \"$TMUX_PANE\" -h -d -c \"$PWD\"` (default); every tmux call targets $TMUX_PANE so a pane switch during the command's model turn cannot misdirect it; claude children run under `env -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION` with the prompt as claude's positional arg",
+        "reason": "Placement and inheritance decisions; env scrub avoids the child being treated as a nested session. Probe confirmed positional `/cmd` runs the slash command."
+      },
+      {
+        "item": "bin/t-window: --rename <name> renames the window containing $TMUX_PANE; --new [name] [payload] delegates to `t-pane --window --name <name>` (no grammar of its own)",
+        "reason": "Fourth target example plus the chosen MVP window op."
+      },
+      {
+        "item": "commands/t-pane.md and commands/t-window.md: run the script via !`\"${CLAUDE_PLUGIN_ROOT}/bin/…\" $ARGUMENTS`, allowed-tools scoped to that script, model haiku / effort low, body tells the model to echo the result only",
+        "reason": "Chosen mechanism — documented path, one cheap turn."
+      },
+      {
+        "item": "Clear errors: not inside tmux ($TMUX_PANE unset, same guard as tmux-pane-state.sh); effort/model flag combined with a shell payload; unknown flag",
+        "reason": "Grammar consistency and the out-of-tmux failure mode."
+      },
+      {
+        "item": "Repo scaffolding (repo already bootstrapped: ~/Projects/claude-tmux, main has an empty initial commit, origin = git@github.com:tinetti/claude-tmux.git; work on branch ideation/claude-tmux in .worktrees/ideation-claude-tmux): .claude-plugin/plugin.json (name `tmux`), justfile with test / test-dry-run / test-integration / lint, README with usage",
+        "reason": "Own-repo decision and the chosen just + bash + tmux -L test harness."
+      },
+      {
+        "item": "Publish (distribution step, not goal-driven): push main and ideation/claude-tmux to the existing empty public github tinetti/claude-tmux, open a PR into main; PR adding a `tmux` entry and README bullet to tinetti/claude-plugins (branched from origin/main); user merges both PRs, then refresh the marketplace and install tmux@tinetti",
+        "reason": "Done = installable from the marketplace like waybill."
+      }
+    ],
+    "full": [],
+    "stretch": [],
+    "outOfScope": [
+      {
+        "item": "Listing, focusing or killing spawned panes",
+        "reason": "User chose launch + window ops; tmux prefix keys already do this and tmux-pane-state.sh already shows status."
+      },
+      {
+        "item": "Collecting a spawned pane's results back into the parent session",
+        "reason": "True orchestration needs completion detection and output capture — a different, much larger project."
+      },
+      {
+        "item": "Inheriting the parent's model, effort or permission mode",
+        "reason": "User chose cwd-only inheritance; children start from settings.json defaults plus explicit flags."
+      },
+      {
+        "item": "Zero-turn UserPromptSubmit hook",
+        "reason": "Rejected in favour of the documented command path; a hook would run on every prompt in every session."
+      },
+      {
+        "item": "Reviving ~/Projects/claude-plugins/plugins/tmux",
+        "reason": "Stale unpushed fork history diverged from origin's reset; it is tmux-awareness, not launching."
+      }
+    ],
+    "future": [
+      "A /t-panes list/focus/kill command if launch volume makes the tmux keys tedious",
+      "Zero-turn hook mode if the one Haiku turn proves annoying",
+      "Optional inheritance of the parent's effort/model once Claude Code exposes it"
+    ]
+  },
+  "decisions": [
+    {
+      "decision": "Own repo tinetti/claude-tmux plus a marketplace entry",
+      "rejected": "Commands in the tinetti_dev_tools dotfiles repo, or reviving the local claude-plugins fork's tmux plugin",
+      "reason": "Matches the marketplace's one-repo-per-plugin direction; the fork is 102 commits diverged from origin's reset."
+    },
+    {
+      "decision": "Launch + window ops only",
+      "rejected": "Adding list/focus/kill, or result collection back into the parent",
+      "reason": "All four examples are launches; the rest duplicates tmux keys or is a much larger orchestration project."
+    },
+    {
+      "decision": "Commands prefixed t- (t-pane, t-window)",
+      "rejected": "Bare pane / window",
+      "reason": "User preference; gives /tmux:t-pane and bare /t-pane without collisions."
+    },
+    {
+      "decision": "Default split right with -d (focus stays)",
+      "rejected": "Split right moving focus; new window per launch",
+      "reason": "User keeps working where they typed; --focus and --window override."
+    },
+    {
+      "decision": "Grammar C: leading flags, `/`-or-empty payload → claude, else shell, `--` forces shell",
+      "rejected": "Grammar A without escape; explicit `claude`/`run` subcommand",
+      "reason": "Matches the examples verbatim and still handles payloads like /usr/bin/top."
+    },
+    {
+      "decision": "Child inherits cwd only",
+      "rejected": "Mirror parent model/effort; inherit permission mode",
+      "reason": "'Without changing my current effort' means child flags are explicit; parent's live effort may not be readable."
+    },
+    {
+      "decision": "just + bash + isolated `tmux -L` socket tests, shellcheck lint",
+      "rejected": "bats-core; Bun/TS launcher with bun test",
+      "reason": "Same style as the dotfiles justfile, no extra dependencies for a ~100-line launcher."
+    },
+    {
+      "decision": "Command .md runs the script via !`` bash injection (one Haiku/low turn)",
+      "rejected": "UserPromptSubmit hook; hook + command fallback",
+      "reason": "Documented path; a hook fires on every prompt and adds a second code path to test."
+    },
+    {
+      "decision": "Pass the initial prompt as claude's positional argument",
+      "rejected": "Launch claude then tmux send-keys the prompt",
+      "reason": "Probe: `claude \"/help\"` in an isolated tmux opened straight to the Help screen, so no timing-dependent send-keys is needed."
+    },
+    {
+      "decision": "t-window --new delegates to t-pane --window (adds --name)",
+      "rejected": "t-window --new with its own payload grammar (pre-critic plan), or dropping --new",
+      "reason": "Over-engineering and scope-creep critics flagged two entry points into one launch path; delegating keeps the user's chosen --new with a single code path and test surface."
+    },
+    {
+      "decision": "All tmux calls target $TMUX_PANE; launching cwd is $PWD",
+      "rejected": "Untargeted tmux calls using #{pane_current_path} (pre-critic plan)",
+      "reason": "Hidden-dependency critic: the script runs after a model turn, so the active pane may have changed, and pane_current_path diverges from Claude's cwd after EnterWorktree."
+    },
+    {
+      "decision": "Criteria assert PASS-line floors and validate the origin/main marketplace",
+      "rejected": "Bare `just test-*` exit codes and a jq-only marketplace check (pre-critic plan)",
+      "reason": "Success-criteria critic: a recipe written in the same phase could pass while covering a few cases; jq presence is not validation."
+    },
+    {
+      "decision": "Ideation docs and execution live in the new repo on branch ideation/claude-tmux",
+      "rejected": "Keeping docs on a tinetti_dev_tools branch with express committing there",
+      "reason": "The code lives in tinetti/claude-tmux; express's isolation branch must be in the repo the phases commit to."
+    }
+  ],
+  "execution": {
+    "strategy": "Sequential",
+    "phases": [
+      {
+        "title": "Build the plugin locally",
+        "risk": "low",
+        "blocking": true,
+        "specPath": "docs/ideation/claude-tmux/spec-phase-1.md",
+        "notes": "Prereqs: just, tmux, jq, claude CLI present; `brew install shellcheck` (missing). Repo already bootstrapped; build on branch ideation/claude-tmux in ~/Projects/claude-tmux/.worktrees/ideation-claude-tmux: bin/t-pane, bin/t-window, commands, plugin.json, justfile tests, README. No network."
+      },
+      {
+        "title": "Publish and register",
+        "risk": "medium",
+        "blocking": true,
+        "prereqs": [
+          "Build the plugin locally"
+        ],
+        "specPath": "docs/ideation/claude-tmux/spec-phase-2.md",
+        "notes": "Prereqs: gh auth (tinetti, verified). GitHub repo tinetti/claude-tmux already exists (empty, public) — no repo creation. Outward-facing: confirm with user before the first push. Push main + ideation/claude-tmux, open PR into main. In claude-plugins, branch from origin/main in a worktree (never the stale local main), add marketplace entry + README bullet, open PR. User merges both, then `/plugin marketplace update tinetti` and `/plugin install tmux@tinetti` before the marketplace criteria and the smoke test."
+      }
+    ]
+  },
+  "approvalMode": "express",
+  "branch": "ideation/claude-tmux",
+  "approvedOn": "2026-12-24"
+}
