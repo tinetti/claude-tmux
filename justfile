@@ -71,6 +71,25 @@ test-dry-run:
     check shell-trailing-flag 0 "$(q "${split[@]}" htop --below)" -- "$tp" --dry-run htop --below
     check shell-metachars 0 "$(q "${split[@]}" echo 'a b' '$(x)' '\;')" -- "$tp" --dry-run echo 'a b' '$(x)' ';'
 
+    # t-pane: --sh runs one shell string, then leaves a shell open in the pane
+    wrap='unset CLAUDECODE CLAUDE_CODE_CHILD_SESSION; trap : INT; sh -c "$1"; exec "${SHELL:-sh}"'
+    check sh-string 0 "$(q "${split[@]}" sh -c "$wrap" t-pane 'a | b && c')" -- "$tp" --dry-run --sh 'a | b && c'
+    check err-sh-empty 2 "t-pane: error: --sh needs one quoted command" -- "$tp" --dry-run --sh
+    check err-sh-unquoted 2 "t-pane: error: --sh needs one quoted command" -- "$tp" --dry-run --sh a b
+    check err-sh-effort 2 "t-pane: error: --low applies only to claude" -- "$tp" --dry-run --low --sh a
+
+    # t-pane: a lone ^ opens nothing and tells the model how to launch the last suggestion
+    caret() { env "${envargs[@]}" "$tp" "$@" | grep -cF "\"$tp\" $want_flags--sh '<command>'"; }
+    want_flags=''
+    check_eq() { if [ "$2" = "$3" ]; then echo "PASS: $1"; passes=$((passes + 1)); else echo "FAIL: $1 (want '$3', got '$2')"; fails=$((fails + 1)); fi; }
+    check_eq caret "$(caret ^)" 1
+    want_flags='--below --focus '
+    check_eq caret-keeps-flags "$(caret --below --focus ^)" 1
+    want_flags='--window --name a\ b '
+    check_eq caret-quotes-flags "$(caret --window --name 'a b' ^)" 1
+    check caret-not-alone 0 "$(q "${split[@]}" ^ x)" -- "$tp" --dry-run ^ x
+    check caret-dashdash 0 "$(q "${split[@]}" env ^)" -- "$tp" --dry-run -- ^
+
     # t-pane: layout and focus
     check below 0 "$(q tmux split-window -t %9 -v -d -c "$tmp/w" -- env htop)" -- "$tp" --dry-run --below htop
     check window 0 "$(join "$(qw -d -c "$tmp/w" --)" "$(q "${claude[@]}" /x)")" -- "$tp" --dry-run --window /x
@@ -98,6 +117,7 @@ test-dry-run:
     check err-dashdash-empty 2 "t-pane: error: -- needs a shell command after it" -- "$tp" --dry-run --
     check err-below-window 2 "t-pane: error: --below and --window cannot be combined" -- "$tp" --dry-run --below --window
     envargs=(-u TMUX_PANE)
+    check err-caret-outside-tmux 2 "t-pane: error: not inside tmux" -- "$tp" ^
     check err-outside-tmux 2 "t-pane: error: not inside tmux" -- "$tp" --dry-run --low
     envargs=(TMUX_PANE=)
     check err-empty-pane 2 "t-pane: error: not inside tmux" -- "$tp" --dry-run
@@ -188,7 +208,9 @@ test-integration:
     assert shell-pane-not-kept "$(t display -p -t "$new" '#{remain-on-exit}')" off
 
     out="$(TMUX_PANE=$p0 "$tp" /x)" || echo "FAIL: t-pane claude exited $?"
-    assert claude-output "$out" "t-pane: opened claude in new split: /x"
+    assert claude-output "$out" "t-pane: opened claude in new split: claude /x"
+    out="$(TMUX_PANE=$p0 "$tp" --window --name flags --low --opus /x y)"
+    assert claude-output-flags "$out" "t-pane: opened claude in new window: claude --effort low --model opus /x y"
     sleep 0.5
     dead="$(t list-panes -t "$w0" -F '#{pane_id} #{pane_dead} #{remain-on-exit}' | grep ' 1 on$' | wc -l | tr -d ' ')"
     assert claude-pane-kept-after-exit "$dead" 1
@@ -209,6 +231,18 @@ test-integration:
 
     TMUX_PANE=$p0 "$tp" --window --name semi -- sleep 300 ';' set -g @hit yes >/dev/null 2>&1 || true
     assert semicolon-not-a-tmux-command "$(t show -gqv @hit)" ""
+
+    # --sh: pipes and quotes work, the echo is verbatim, and exit or ctrl-c leaves a shell open.
+    cmd="echo \"it's\" | tr a-z A-Z >'$tmp/sh-out'; exit 3"
+    out="$(TMUX_PANE=$p0 "$tp" --window --name shk --sh "$cmd")"
+    assert sh-output-verbatim "$out" "t-pane: opened shell in new window: $cmd"
+    TMUX_PANE=$p0 "$tp" --window --name shc --sh 'sleep 300' >/dev/null
+    sleep 1
+    assert sh-ran "$(cat "$tmp/sh-out" 2>/dev/null)" "IT'S"
+    assert sh-pane-open-after-exit "$(t display -p -t shk '#{pane_dead}' 2>/dev/null)" 0
+    t send-keys -t shc C-c
+    sleep 1
+    assert sh-pane-open-after-interrupt "$(t list-panes -t shc -F '#{pane_dead} #{pane_current_command}' 2>/dev/null | grep -vc sleep)" 1
 
     mkdir -p "$tmp/My App" "$tmp/a#Sb"
     printf '#!/bin/sh\ntouch "%s/ran"\n' "$tmp" >"$tmp/My App/x"

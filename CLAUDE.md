@@ -21,9 +21,10 @@ The tests live inside the `justfile` as bash recipes: add a `check <id> <exit> <
 
 ## Architecture
 
-`commands/*.md` → `bin/*` → `tmux`. Each slash command runs its script through `!` injection with `$ARGUMENTS`, and a cheap model turn (haiku, low effort) echoes the output. All logic belongs in `bin/`.
+`commands/*.md` → `bin/*` → `tmux`. Each slash command runs its script through `!` injection with `$ARGUMENTS`, and a cheap model turn (haiku, low effort) echoes the output. All logic belongs in `bin/`. `commands/help.md` is static text with no script; update it with the README when flags change.
 
 - `bin/t-pane` is the only launch path. It parses leading flags, picks claude or shell mode from the payload, builds one `argv` array, then prints it (`--dry-run`) or runs it.
+- `t-pane ^` opens nothing: the script cannot see the conversation, so it prints instructions and the model calls `t-pane` again with the suggested command. The printed path stays double-quoted to match `allowed-tools`.
 - `bin/t-window --new` only turns an optional name into `--name` and execs `t-pane --window`. Don't give it a payload grammar of its own.
 
 ## Constraints that are easy to break

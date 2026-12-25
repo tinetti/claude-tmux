@@ -1,6 +1,6 @@
 {
   "name": "tmux",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Open tmux panes and windows from Claude Code: launch claude with a prompt, effort or model, or any shell command, next to the current pane",
   "author": {
     "name": "John Tinetti",
