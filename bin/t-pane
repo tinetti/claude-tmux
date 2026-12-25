@@ -36,7 +36,7 @@ while [ $# -gt 0 ]; do
             shift
             break
             ;;
-        --*) die "unknown flag $1" ;;
+        -*) die "unknown flag $1" ;;
         *) break ;;
     esac
     shift
@@ -66,7 +66,9 @@ fi
 winref=@WINDOW@
 if [ "$layout" = window ]; then
     if [ "$dry" = 0 ]; then
-        winref=$(tmux display-message -p -t "$TMUX_PANE" '#{window_id}')
+        winref=$(tmux display-message -p -t "$TMUX_PANE" '#{window_id}') || winref=''
+        # display-message exits 0 with no output for a dead pane.
+        [ -n "$winref" ] || die "pane $TMUX_PANE no longer exists"
     fi
     argv=(tmux new-window -a -t "$winref")
 elif [ "$layout" = below ]; then
@@ -75,22 +77,34 @@ else
     argv=(tmux split-window -t "$TMUX_PANE" -h)
 fi
 [ "$focus" = 1 ] || argv+=(-d)
-argv+=(-c "$PWD")
-[ -z "$name" ] || argv+=(-n "$name")
+# tmux expands formats in -c and -n; #{l:##} is a literal `#`.
+hash='#{l:##}'
+argv+=(-c "${PWD//'#'/$hash}")
+[ -z "$name" ] || argv+=(-n "${name//'#'/$hash}")
+argv+=(--)
 
 if [ "$mode" = claude ]; then
-    # -P prints the new pane id so it can be marked remain-on-exit: when claude exits the
-    # pane stays (dead) until killed with prefix-x.
-    argv+=(-P -F '#{pane_id}' env -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION claude)
+    # The pane marks itself remain-on-exit before claude starts, so even an instant exit
+    # leaves it (dead) until killed with prefix-x.
+    # shellcheck disable=SC2016 # expanded by the pane's sh, not here
+    argv+=(sh -c 'tmux set-option -p -t "$TMUX_PANE" remain-on-exit on; exec "$@"' t-pane)
+    argv+=(env -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION claude)
     [ -z "$effort" ] || argv+=(--effort "$effort")
     [ -z "$model" ] || argv+=(--model "$model")
     IFS=' '
     [ $# -eq 0 ] || argv+=("$*")
     what=${*:-claude}
 else
+    # tmux hands a lone argument to a shell; `env` makes it two, so it is executed directly.
+    [ $# -gt 1 ] || argv+=(env)
     argv+=("$@")
     what="$*"
 fi
+
+# tmux takes an argument's trailing `;` as its own command separator unless escaped.
+for i in "${!argv[@]}"; do
+    case "${argv[i]}" in *';') argv[i]="${argv[i]%;}\\;" ;; esac
+done
 
 if [ "$dry" = 1 ]; then
     line=$(printf '%q ' "${argv[@]}")
@@ -99,20 +113,11 @@ if [ "$dry" = 1 ]; then
         lookup="\$(tmux display-message -p -t $(printf '%q' "$TMUX_PANE") '#{window_id}')"
         line=${line/@WINDOW@/$lookup}
     fi
-    if [ "$mode" = claude ]; then
-        fmt_q='\#\{pane_id\}' fmt="'#{pane_id}'"
-        line="pane=\$(${line/"$fmt_q"/$fmt}) && tmux set-option -p -t \"\$pane\" remain-on-exit on"
-    fi
     printf '%s\n' "$line"
     exit 0
 fi
 
-if [ "$mode" = claude ]; then
-    pane=$("${argv[@]}")
-    tmux set-option -p -t "$pane" remain-on-exit on
-else
-    "${argv[@]}"
-fi
+"${argv[@]}"
 kind='split'
 if [ "$layout" = window ]; then kind=window; fi
 printf 't-pane: opened %s in new %s: %s\n' "$mode" "$kind" "$what"

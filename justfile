@@ -20,7 +20,9 @@ test-dry-run:
     cd "$tmp/w"
     fails=0 passes=0
     envargs=(TMUX_PANE=%9)
-    claude=(env -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION claude)
+    # claude panes mark themselves remain-on-exit before claude starts.
+    keep='tmux set-option -p -t "$TMUX_PANE" remain-on-exit on; exec "$@"'
+    claude=(sh -c "$keep" t-pane env -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION claude)
     q() { local s; s="$(printf '%q ' "$@")"; printf '%s' "${s% }"; }
     # check <id> <exit> <expected stdout, or a substring of it when exit != 0> -- <cmd...>
     check() {
@@ -47,42 +49,45 @@ test-dry-run:
         echo "PASS: $id"
         passes=$((passes + 1))
     }
-    split=(tmux split-window -t %9 -h -d -c "$tmp/w")
+    split=(tmux split-window -t %9 -h -d -c "$tmp/w" --)
     # new-window cannot take a pane as -t, so t-pane resolves the pane's window first;
     # dry-run shows that lookup as a literal, copy-pasteable command substitution.
     winref="\$(tmux display-message -p -t %9 '#{window_id}')"
     qw() { printf 'tmux new-window -a -t %s %s' "$winref" "$(q "$@")"; }
-    # claude panes are created with -P so the new pane id can be marked remain-on-exit:
-    # roe <tmux create cmd> <claude argv> renders the expected two-step dry-run line.
-    roe() { printf 'pane=$(%s -P -F %s %s) && tmux set-option -p -t "$pane" remain-on-exit on' "$1" "'#{pane_id}'" "$2"; }
+    join() { printf '%s %s' "$1" "$2"; }
 
     # t-pane: claude mode
-    check claude-prompt 0 "$(roe "$(q "${split[@]}")" "$(q "${claude[@]}" "/mr:review 123 xhigh")")" -- "$tp" --dry-run /mr:review 123 xhigh
-    check claude-prompt-literal 0 "pane=\$(tmux split-window -t %9 -h -d -c $(q "$tmp/w") -P -F '#{pane_id}' env -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION claude /mr:review\\ 123\\ xhigh) && tmux set-option -p -t \"\$pane\" remain-on-exit on" -- "$tp" --dry-run /mr:review 123 xhigh
-    check claude-effort 0 "$(roe "$(q "${split[@]}")" "$(q "${claude[@]}" --effort low)")" -- "$tp" --dry-run --low
-    check bare 0 "$(roe "$(q "${split[@]}")" "$(q "${claude[@]}")")" -- "$tp" --dry-run
-    check model 0 "$(roe "$(q "${split[@]}")" "$(q "${claude[@]}" --model opus)")" -- "$tp" --dry-run --opus
-    check model-effort 0 "$(roe "$(q "${split[@]}")" "$(q "${claude[@]}" --effort low --model opus)")" -- "$tp" --dry-run --opus --low
-    check claude-all-flags 0 "$(roe "$(q "${split[@]}")" "$(q "${claude[@]}" --effort max --model fable /x)")" -- "$tp" --max --fable --dry-run /x
+    check claude-prompt 0 "$(join "$(q "${split[@]}")" "$(q "${claude[@]}" "/mr:review 123 xhigh")")" -- "$tp" --dry-run /mr:review 123 xhigh
+    check claude-prompt-literal 0 "tmux split-window -t %9 -h -d -c $(q "$tmp/w") -- sh -c $(q "$keep") t-pane env -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION claude /mr:review\\ 123\\ xhigh" -- "$tp" --dry-run /mr:review 123 xhigh
+    check claude-effort 0 "$(join "$(q "${split[@]}")" "$(q "${claude[@]}" --effort low)")" -- "$tp" --dry-run --low
+    check bare 0 "$(join "$(q "${split[@]}")" "$(q "${claude[@]}")")" -- "$tp" --dry-run
+    check model 0 "$(join "$(q "${split[@]}")" "$(q "${claude[@]}" --model opus)")" -- "$tp" --dry-run --opus
+    check model-effort 0 "$(join "$(q "${split[@]}")" "$(q "${claude[@]}" --effort low --model opus)")" -- "$tp" --dry-run --opus --low
+    check claude-all-flags 0 "$(join "$(q "${split[@]}")" "$(q "${claude[@]}" --effort max --model fable /x)")" -- "$tp" --max --fable --dry-run /x
 
     # t-pane: shell mode
     check shell-vi 0 "$(q "${split[@]}" vi "$HOME/Desktop/f.txt")" -- "$tp" --dry-run vi "$HOME/Desktop/f.txt"
-    check dashdash-shell 0 "$(q "${split[@]}" /usr/bin/top)" -- "$tp" --dry-run -- /usr/bin/top
+    check dashdash-shell 0 "$(q "${split[@]}" env /usr/bin/top)" -- "$tp" --dry-run -- /usr/bin/top
     check shell-trailing-flag 0 "$(q "${split[@]}" htop --below)" -- "$tp" --dry-run htop --below
-    check shell-metachars 0 "$(q "${split[@]}" echo 'a b' '$(x)' ';')" -- "$tp" --dry-run echo 'a b' '$(x)' ';'
+    check shell-metachars 0 "$(q "${split[@]}" echo 'a b' '$(x)' '\;')" -- "$tp" --dry-run echo 'a b' '$(x)' ';'
 
     # t-pane: layout and focus
-    check below 0 "$(q tmux split-window -t %9 -v -d -c "$tmp/w" htop)" -- "$tp" --dry-run --below htop
-    check window 0 "$(roe "$(qw -d -c "$tmp/w")" "$(q "${claude[@]}" /x)")" -- "$tp" --dry-run --window /x
-    check window-name 0 "$(roe "$(qw -d -c "$tmp/w" -n r)" "$(q "${claude[@]}" /x)")" -- "$tp" --dry-run --window --name r /x
-    check window-name-shell 0 "$(qw -d -c "$tmp/w" -n ed vi f.txt)" -- "$tp" --dry-run --window --name ed vi f.txt
-    check focus 0 "$(roe "$(q tmux split-window -t %9 -h -c "$tmp/w")" "$(q "${claude[@]}")")" -- "$tp" --dry-run --focus
-    check focus-window 0 "$(roe "$(qw -c "$tmp/w")" "$(q "${claude[@]}")")" -- "$tp" --dry-run --window --focus
+    check below 0 "$(q tmux split-window -t %9 -v -d -c "$tmp/w" -- env htop)" -- "$tp" --dry-run --below htop
+    check window 0 "$(join "$(qw -d -c "$tmp/w" --)" "$(q "${claude[@]}" /x)")" -- "$tp" --dry-run --window /x
+    check window-name 0 "$(join "$(qw -d -c "$tmp/w" -n r --)" "$(q "${claude[@]}" /x)")" -- "$tp" --dry-run --window --name r /x
+    check window-name-shell 0 "$(qw -d -c "$tmp/w" -n ed -- vi f.txt)" -- "$tp" --dry-run --window --name ed vi f.txt
+    check focus 0 "$(join "$(q tmux split-window -t %9 -h -c "$tmp/w" --)" "$(q "${claude[@]}")")" -- "$tp" --dry-run --focus
+    check focus-window 0 "$(join "$(qw -c "$tmp/w" --)" "$(q "${claude[@]}")")" -- "$tp" --dry-run --window --focus
     cd "$tmp/other"
-    check cwd-is-pwd 0 "$(q tmux split-window -t %9 -h -d -c "$tmp/other" htop)" -- "$tp" --dry-run htop
+    check cwd-is-pwd 0 "$(q tmux split-window -t %9 -h -d -c "$tmp/other" -- env htop)" -- "$tp" --dry-run htop
     cd "$tmp/w"
 
+    # t-pane: tmux must not reinterpret a trailing `;` or any `#` format
+    check claude-semicolon 0 "$(join "$(q "${split[@]}")" "$(q "${claude[@]}" '/x foo\;')")" -- "$tp" --dry-run /x 'foo;'
+    check name-hash 0 "$(qw -d -c "$tmp/w" -n 'n#{l:##}S' -- vi f)" -- "$tp" --dry-run --window --name 'n#S' vi f
+
     # t-pane: errors
+    check err-single-dash 2 "t-pane: error: unknown flag -h" -- "$tp" --dry-run -h
     check err-effort-shell 2 "t-pane: error: --low applies only to claude (payload 'vi' is a shell command)" -- "$tp" --dry-run --low vi x
     check err-model-shell 2 "t-pane: error: --opus applies only to claude" -- "$tp" --dry-run --opus -- /usr/bin/top
     check err-unknown-flag 2 "t-pane: error: unknown flag --x" -- "$tp" --dry-run --x
@@ -99,13 +104,13 @@ test-dry-run:
     envargs=(TMUX_PANE=%9)
 
     # t-window
-    check win-rename 0 "$(q tmux rename-window -t %9 reviews)" -- "$tw" --dry-run --rename reviews
-    check win-new-bare 0 "$(roe "$(qw -d -c "$tmp/w")" "$(q "${claude[@]}")")" -- "$tw" --dry-run --new
-    check win-new-name 0 "$(roe "$(qw -d -c "$tmp/w" -n rev)" "$(q "${claude[@]}")")" -- "$tw" --dry-run --new rev
-    check win-new-claude 0 "$(roe "$(qw -d -c "$tmp/w")" "$(q "${claude[@]}" "/mr:review 9")")" -- "$tw" --dry-run --new /mr:review 9
-    check win-new-name-claude 0 "$(roe "$(qw -d -c "$tmp/w" -n rev)" "$(q "${claude[@]}" --effort low "/mr:review 9")")" -- "$tw" --dry-run --new rev --low /mr:review 9
-    check win-new-name-shell 0 "$(qw -d -c "$tmp/w" -n edit vi f.txt)" -- "$tw" --dry-run --new edit vi f.txt
-    check win-new-dashdash 0 "$(qw -d -c "$tmp/w" vi f.txt)" -- "$tw" --dry-run --new -- vi f.txt
+    check win-rename 0 "$(q tmux rename-window -t %9 -- reviews)" -- "$tw" --dry-run --rename reviews
+    check win-new-bare 0 "$(join "$(qw -d -c "$tmp/w" --)" "$(q "${claude[@]}")")" -- "$tw" --dry-run --new
+    check win-new-name 0 "$(join "$(qw -d -c "$tmp/w" -n rev --)" "$(q "${claude[@]}")")" -- "$tw" --dry-run --new rev
+    check win-new-claude 0 "$(join "$(qw -d -c "$tmp/w" --)" "$(q "${claude[@]}" "/mr:review 9")")" -- "$tw" --dry-run --new /mr:review 9
+    check win-new-name-claude 0 "$(join "$(qw -d -c "$tmp/w" -n rev --)" "$(q "${claude[@]}" --effort low "/mr:review 9")")" -- "$tw" --dry-run --new rev --low /mr:review 9
+    check win-new-name-shell 0 "$(qw -d -c "$tmp/w" -n edit -- vi f.txt)" -- "$tw" --dry-run --new edit vi f.txt
+    check win-new-dashdash 0 "$(qw -d -c "$tmp/w" -- vi f.txt)" -- "$tw" --dry-run --new -- vi f.txt
     check win-err-noargs 2 "t-window: error: no action given" -- "$tw"
     check win-err-unknown 2 "t-window: error: unknown flag --bogus" -- "$tw" --bogus
     check win-err-rename-noname 2 "t-window: error: --rename needs a name" -- "$tw" --dry-run --rename
@@ -191,6 +196,41 @@ test-integration:
     out="$(TMUX_PANE=$p0 "$tw" --new cw)" || echo "FAIL: t-window --new claude exited $?"
     sleep 0.5
     assert claude-window-kept-after-exit "$(t display -p -t cw '#{pane_dead} #{remain-on-exit}')" "1 on"
+
+    # A claude that exits at once must never lose its pane; repeat, since this was a race.
+    kept=0
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        TMUX_PANE=$p0 "$tp" --window --name race /x >/dev/null 2>&1 || true
+        sleep 0.2
+        [ "$(t display -p -t race '#{window_name} #{pane_dead}' 2>/dev/null)" = "race 1" ] && kept=$((kept + 1))
+        t kill-window -t race 2>/dev/null
+    done
+    assert claude-fast-exit-kept "$kept" 10
+
+    TMUX_PANE=$p0 "$tp" --window --name semi -- sleep 300 ';' set -g @hit yes >/dev/null 2>&1 || true
+    assert semicolon-not-a-tmux-command "$(t show -gqv @hit)" ""
+
+    mkdir -p "$tmp/My App" "$tmp/a#Sb"
+    printf '#!/bin/sh\ntouch "%s/ran"\n' "$tmp" >"$tmp/My App/x"
+    chmod +x "$tmp/My App/x"
+    TMUX_PANE=$p0 "$tp" --window -- "$tmp/My App/x" >/dev/null
+    sleep 0.5
+    assert one-word-payload-not-split "$([ -e "$tmp/ran" ] && echo yes || echo no)" yes
+
+    (cd "$tmp/a#Sb" && TMUX_PANE=$p0 "$tp" --window --name 'h#S' sleep 300) >/dev/null
+    sleep 0.5
+    assert hash-cwd-and-name "$(t list-windows -F '#{window_name} #{b:pane_current_path}' | grep -cxF 'h#S a#Sb')" 1
+
+    for n in 'fix #S bug' '-foo' 'semi;'; do
+        TMUX_PANE=$p0 "$tw" --rename "$n" >/dev/null 2>&1 || true
+        assert "rename-literal $n" "$(t display -p -t "$w0" '#{window_name}')" "$n"
+    done
+
+    before="$(t list-windows | wc -l)"
+    rc=0
+    out="$(TMUX_PANE=%999 "$tp" --window sleep 300)" || rc=$?
+    assert dead-pane-window-exit "$rc" 2
+    assert dead-pane-window-none-opened "$(t list-windows | wc -l)" "$before"
 
     echo "test-integration: $passes passed, $fails failed"
     [ "$fails" = 0 ]

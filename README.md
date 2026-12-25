@@ -22,7 +22,7 @@ Requirements: tmux, and bash 3.2 or later (the stock macOS `/bin/bash` is fine).
 | `/t-pane vi ~/Desktop/f.txt` | A right-hand split running `vi` on that file |
 | `/t-window --new reviews --opus /mr:review 9` | A new window named `reviews` running `claude --model opus "/mr:review 9"` |
 
-Focus stays in your current pane unless you pass `--focus`.
+Focus stays in your current pane unless you pass `--focus`. Only you can run these commands: Claude cannot invoke them itself, because they can start any program.
 
 ## /t-pane
 

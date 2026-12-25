@@ -23,7 +23,11 @@ case "$1" in
         IFS=' '
         name="$*"
         [ -n "${TMUX_PANE:-}" ] || die "not inside tmux"
-        argv=(tmux rename-window -t "$TMUX_PANE" "$name")
+        # Keep tmux from expanding `#` formats or taking a trailing `;` as a separator.
+        hash='#{l:##}'
+        literal=${name//'#'/$hash}
+        case "$literal" in *';') literal="${literal%;}\\;" ;; esac
+        argv=(tmux rename-window -t "$TMUX_PANE" -- "$literal")
         if [ "$dry" = 1 ]; then
             line=$(printf '%q ' "${argv[@]}")
             printf '%s\n' "${line% }"
