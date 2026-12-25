@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # t-pane: open a tmux split (or window) next to $TMUX_PANE, running claude or a shell command.
 # Grammar C: leading --flags are options; then `--` forces shell mode, an empty payload or one
-# starting with `/` is claude mode, anything else is shell mode.
+# starting with `/` is claude mode, anything else is shell mode. `--sh` takes one shell string.
+# A lone `^` opens nothing: it prints instructions for the model to launch its last suggestion.
 set -euo pipefail
 
-usage='usage: t-pane [--dry-run] [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable] [--below | --window [--name <n>]] [--focus] [--] [/command args | shell command]'
+usage='usage: t-pane [--dry-run] [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable] [--below | --window [--name <n>]] [--focus] [^ | --sh '\''<command>'\'' | [--] [/command args | shell command]]'
 
 # Errors go to stdout so `!` injection carries them into the conversation.
 die() {
@@ -12,7 +13,8 @@ die() {
     exit 2
 }
 
-effort='' model='' layout=split name='' focus=0 dry=0 force_shell=0
+effort='' model='' layout=split name='' focus=0 dry=0 force_shell=0 sh_string=0
+orig=("$@")
 while [ $# -gt 0 ]; do
     case "$1" in
         --dry-run) dry=1 ;;
@@ -31,6 +33,14 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --focus) focus=1 ;;
+        --sh)
+            shift
+            if [ $# -ne 1 ] || [ -z "$1" ]; then
+                die "--sh needs one quoted command"
+            fi
+            force_shell=1 sh_string=1
+            break
+            ;;
         --)
             force_shell=1
             shift
@@ -60,6 +70,28 @@ if [ "$mode" = shell ]; then
 fi
 
 [ -n "${TMUX_PANE:-}" ] || die "not inside tmux"
+
+if [ "$force_shell" = 0 ] && [ $# -eq 1 ] && [ "$1" = '^' ]; then
+    flags=''
+    for ((i = 0; i < ${#orig[@]} - 1; i++)); do
+        flags+="$(printf '%q' "${orig[i]}") "
+    done
+    # $0 is quoted to match the allowed-tools pattern in commands/t-pane.md.
+    cat <<EOT
+t-pane: ^ means: "Yes, run that, as described, in a new tmux pane."
+Find the command you most recently suggested to the user in this conversation, before this message.
+If there is none, or it is unclear which one is meant, run nothing: say so and list the candidates.
+Otherwise make exactly one Bash call, copying the command exactly and changing nothing in it:
+- A slash command, or claude with a slash-command prompt and no options other than an effort or model:
+  "$0" ${flags}[--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable] '/command args'
+  Pass an effort or model flag only if the suggestion named one.
+- Anything else:
+  "$0" ${flags}--sh '<command>'
+Put the command in single quotes, writing each ' inside it as '\\''.
+Then reply with only the line(s) that call printed, verbatim.
+EOT
+    exit 0
+fi
 
 # new-window rejects a pane as -t ("can't specify pane here"), so insert after the
 # window holding $TMUX_PANE. Dry-run never calls tmux and prints the lookup instead.
@@ -93,7 +125,12 @@ if [ "$mode" = claude ]; then
     [ -z "$model" ] || argv+=(--model "$model")
     IFS=' '
     [ $# -eq 0 ] || argv+=("$*")
-    what=${*:-claude}
+    what="claude${effort:+ --effort $effort}${model:+ --model $model}${*:+ $*}"
+elif [ "$sh_string" = 1 ]; then
+    # The trap keeps the outer sh alive through ctrl-c, so the pane always ends in a shell.
+    # shellcheck disable=SC2016 # expanded by the pane's sh, not here
+    argv+=(sh -c 'unset CLAUDECODE CLAUDE_CODE_CHILD_SESSION; trap : INT; sh -c "$1"; exec "${SHELL:-sh}"' t-pane "$1")
+    what=$1
 else
     # tmux hands a lone argument to a shell; `env` makes it two, so it is executed directly.
     [ $# -gt 1 ] || argv+=(env)
