@@ -15,7 +15,7 @@ claude plugin validate .  # manifest and command files; not part of `just test`;
 claude --plugin-dir .     # run Claude Code with this working copy loaded
 ```
 
-There is no single-test runner. Filter by case id instead: `just test-dry-run | grep -A2 window-name`. To inspect one invocation without tmux: `TMUX_PANE=%9 bin/t-pane --dry-run --low /foo`.
+There is no single-test runner. Filter by case id instead: `just test-dry-run | grep -A2 window-name`. To inspect one invocation without tmux: `TMUX_PANE=%9 bin/pane --dry-run --low /foo`.
 
 The tests live inside the `justfile` as bash recipes: add a `check <id> <exit> <expected> -- <cmd...>` line to `test-dry-run`, or an `assert <id> <got> <want>` to `test-integration`.
 
@@ -23,9 +23,9 @@ The tests live inside the `justfile` as bash recipes: add a `check <id> <exit> <
 
 `commands/*.md` → `bin/*` → `tmux`. Each slash command runs its script through `!` injection with `$ARGUMENTS`, and a cheap model turn (haiku, low effort) echoes the output. All logic belongs in `bin/`. `commands/help.md` is static text with no script; update it with the README when flags change.
 
-- `bin/t-pane` is the only launch path. It parses leading flags, picks claude or shell mode from the payload, builds one `argv` array, then prints it (`--dry-run`) or runs it.
-- `t-pane ^` opens nothing: the script cannot see the conversation, so it prints instructions and the model calls `t-pane` again with the suggested command. The printed path stays double-quoted to match `allowed-tools`.
-- `bin/t-window --new` only turns an optional name into `--name` and execs `t-pane --window`. Don't give it a payload grammar of its own.
+- `bin/pane` is the only launch path. It parses leading flags, picks claude or shell mode from the payload, builds one `argv` array, then prints it (`--dry-run`) or runs it.
+- `pane ^` opens nothing: the script cannot see the conversation, so it prints instructions and the model calls `pane` again with the suggested command. The printed path stays double-quoted to match `allowed-tools`.
+- `bin/window --new` only turns an optional name into `--name` and execs `pane --window`. Don't give it a payload grammar of its own.
 
 ## Constraints that are easy to break
 
@@ -41,4 +41,4 @@ The tests live inside the `justfile` as bash recipes: add a `check <id> <exit> <
 
 ## Design history
 
-`docs/ideation/claude-tmux/contract.md` records scope and rejected alternatives. Check it before adding features: listing or killing panes, collecting results from child sessions, and a `UserPromptSubmit` hook were all ruled out.
+`docs/ideation/claude-tmux/contract.md` records scope and rejected alternatives. Check it before adding features: listing or killing panes, collecting results from child sessions, and a `UserPromptSubmit` hook were all ruled out. The docs there predate 0.3.0, which renamed `t-pane` and `t-window` to `pane` and `window`.
