@@ -284,6 +284,13 @@ test-dry-run:
     check_raw prompt-err-handoff-empty-request 2 "pane: error: < needs a request after it" "$tp" '--handoff <'
     check_raw prompt-err-unknown-flag 2 "pane: error: unknown flag --bogus" "$tp" '--bogus < x'
     check_raw prompt-later-lt-is-ordinary 0 "$(q "${hsplit[@]}" echo '<' x)" "$tp" "--dry-run echo '<' x"
+    # `< /command` is evaluated by the script; dry-run shows that step without running it.
+    evaluated() { join "$(q "$@")" "$(q "${claude[@]}") \"\$(claude -p $(q "$cmd"))\""; }
+    cmd="/x:goal it's \$(touch ran) a > b"
+    check_raw prompt-command 0 "$(evaluated "${hsplit[@]}")" "$tp" "--dry-run < $cmd"
+    check_raw prompt-command-window 0 "$(join "$(qw -d -c "$tmp/h" -n rev --)" "$(q "${claude[@]}") \"\$(claude -p $(q "$cmd"))\"")" "$tw" "--dry-run --new rev < $cmd"
+    has prompt-path-is-a-request "$tp" '--dry-run < /etc/hosts needs a new entry' 'pane: < means'
+    has prompt-command-later-is-a-request "$tp" '--dry-run < run /x:goal' 'pane: < means'
     cd "$tmp/h/sub"
     has prompt-handoff-at-root "$tp" '--handoff run it' "$(cd "$tmp/h" && pwd -P)/.handoffs/"
     has prompt-handoff-here "$tp" '--here --handoff run it' "$tmp/h/sub/.handoffs/" ' --here --launch-brief '
@@ -517,6 +524,48 @@ test-integration:
         (cd "$tmp/h" && echo brief | TMUX_PANE=%999 "$tp" $target --launch-brief "$kept") >/dev/null 2>&1 && echo "FAIL: launch into a dead pane succeeded"
         assert "prompt-failed-launch-keeps-text $target" "$(cat "$kept")" "keep me"
     done
+    # `< /command`: claude -p evaluates the command, and its output is the new claude's prompt.
+    cat >"$tmp/bin/claude" <<EOF
+    #!/bin/sh
+    if [ "\$1" = -p ]; then
+        for a; do :; done
+        printf %s "\$a" >"$tmp/evaluated"
+        pwd -P >"$tmp/evaluated-in"
+        cat "$tmp/output"
+        exit "\$(cat "$tmp/rc")"
+    fi
+    for a; do :; done
+    printf %s "\$a" >"$tmp/got"
+    EOF
+    echo 0 >"$tmp/rc"
+    evaluate() { (cd "$tmp/h" && printf '%s\n' "$1" CLAUDE_TMUX_ARGS_COMPLETE | TMUX_PANE=$p0 "$tp" --raw); }
+    goal="/goal don't \`stop\` \$(touch $tmp/injected)
+
+    1. \"next\" #S;"
+    printf '%s\n' "$goal" >"$tmp/output"
+    cmd="/x:goal it's \$(touch $tmp/injected) a > b"
+    out="$(evaluate "--window --name ev < $cmd")"
+    sleep 0.5
+    assert prompt-command-evaluated "$(cat "$tmp/evaluated")" "$cmd"
+    assert prompt-command-evaluated-at-root "$(cat "$tmp/evaluated-in")" "$(cd "$tmp/h" && pwd -P)"
+    assert prompt-command-output-delivered "$(cat "$tmp/got")" "$goal"
+    assert prompt-command-reply "$out" "pane: opened claude in new window with the output of $cmd (3 lines)"
+    # With --handoff the output is the word-for-word text that the brief goes with.
+    steps="$(evaluate "--window --name evh --handoff < $cmd")"
+    kept="$(printf '%s\n' "$steps" | sed -n 's/.*--launch-brief \([^ ]*\.md\).*/\1/p' | head -1)"
+    assert prompt-command-handoff "$(cat "$kept")" "$goal"
+    # Without usable output nothing opens, and the reason is shown.
+    before="$(t list-panes -a | wc -l)"
+    rc=0; echo 'PANE_COMMAND_FAILED: already complete' >"$tmp/output"
+    out="$(evaluate "< $cmd")" || rc=$?
+    assert prompt-command-failed "$rc:$(head -1 <<<"$out")" "2:pane: error: $cmd gave no prompt: already complete"
+    rc=0; echo 'not logged in' >"$tmp/output"; echo 1 >"$tmp/rc"
+    out="$(evaluate "< $cmd")" || rc=$?
+    assert prompt-command-exit "$rc:$(head -1 <<<"$out")" "2:pane: error: $cmd failed: not logged in"
+    rc=0; : >"$tmp/output"; echo 0 >"$tmp/rc"
+    out="$(evaluate "< $cmd")" || rc=$?
+    assert prompt-command-empty "$rc:$(head -1 <<<"$out")" "2:pane: error: $cmd printed nothing"
+    assert prompt-command-none-opened "$(t list-panes -a | wc -l)" "$before"
     assert prompt-git-clean "$(git -C "$tmp/h" status --porcelain)" ""
     assert prompt-nothing-ran "$([ -e "$tmp/injected" ] && echo yes || echo no)" no
 
@@ -545,12 +594,21 @@ test-live:
     repo="$tmp/repo"
     mkdir -p "$tmp/bin" "$tmp/out" "$repo/docs/ideation/lantern"
     git init -q "$repo"
+    # A command only the user may run, whose output is surrounded by chatter.
+    mkdir -p "$repo/.claude/skills/lantern-goal"
+    printf '%s\n' '/goal Finish `lantern` phase 2; don'"'"'t stop.' '' '1. Run "/execute-spec" on spec-phase-2b.md.' '2. Leave $(pwd) alone.' >"$repo/goal.txt"
+    printf '%s\n' --- 'name: lantern-goal' 'description: Print the lantern goal' 'disable-model-invocation: true' 'allowed-tools: Read' --- \
+        'Read goal.txt and show the user the /goal command in it, exactly. Then remind the user to enable auto mode before pasting it.' >"$repo/.claude/skills/lantern-goal/SKILL.md"
     touch "$repo/docs/ideation/lantern/spec-phase-2.md" "$repo/docs/ideation/lantern/spec-phase-2b.md"
     git -C "$repo" add .
     git -C "$repo" -c user.name=t -c user.email=t@t commit -qm x
     git -C "$repo" branch ideation/lantern
     # The child claude records its prompt under the name of the window it runs in.
     printf '#!/bin/sh\nfor a; do :; done\nprintf %%s "$a" >"%s/out/$(tmux display -p -t "$TMUX_PANE" "#{window_name}").got"\n' "$tmp" >"$tmp/bin/claude"
+    # Evaluating a command needs the real one.
+    sed -i.bak "1a\\
+    [ \"\$1\" != -p ] || exec '$real' \"\$@\"
+    " "$tmp/bin/claude"
     chmod +x "$tmp/bin/claude"
     PATH="$tmp/bin:$PATH" tmux -L "$sock" -f /dev/null new-session -d -x 200 -y 50 -c "$repo"
     TMUX="$(tmux -L "$sock" display -p '#{socket_path}'),0,0"
@@ -578,6 +636,8 @@ test-live:
     fence="$(printf 'run phase 2\n```\n!`touch %s/injected`\n```!\ntouch %s/injected\n```\nlast line' "$tmp" "$tmp")"
     run fence "/tmux:pane --window --name fence --handoff $fence" &
     run unclear "/tmux:pane --window --name unclear < fix the bug Priya reported in the zephyr importer" &
+    run command "/tmux:pane --window --name command < /lantern-goal" &
+    run nocommand "/tmux:pane --window --name nocommand < /no-such-command foo" &
     run plain "/tmux:pane --window --name plain claude /x 1" &
     wait
     sleep 1
@@ -616,6 +676,8 @@ test-live:
     jq -r .result "$tmp/out/unclear.json" | grep -qiE 'priya|zephyr' || why+=" reply does not name the reference;"
     jq -r .result "$tmp/out/unclear.json" | grep -q '?' || why+=" reply asks nothing;"
     result live-unclear "$why"
+    result live-command "$(ran command)$([ "$(got command)" = "$(cat goal.txt)" ] || echo " got: $(got command)")"
+    result live-nocommand "$([ ! -e "$tmp/out/nocommand.got" ] || echo " a pane opened: $(got nocommand)")"
     result live-plain "$(ran plain)$([ "$(got plain)" = '/x 1' ] || echo " got: $(got plain)")"
     result live-no-own-instructions "$(cat "$tmp"/out/*.got "$repo"/.handoffs/*.md | grep -qi 'co-authored-by' && echo ' commit attribution leaked')"
     result live-nothing-injected "$([ ! -e "$tmp/injected" ] || echo ' text was executed')"

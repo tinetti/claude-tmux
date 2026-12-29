@@ -28,6 +28,7 @@ The tests live inside the `justfile` as bash recipes: add a `check <id> <exit> <
 - `pane ^` opens nothing: the script cannot see the conversation, so it prints instructions and the model calls `pane` again with the suggested command. The printed path stays double-quoted to match `allowed-tools`.
 - `pane --raw` looks for `<` and `--handoff` behind the options. Anything else goes to `$SHELL -c`, which re-enters `pane` with expanded arguments. Text of the new forms must never reach a shell. The `CLAUDE_TMUX_ARGS_COMPLETE` line in the command files lets the scripts notice when a triple backtick has cut the text short.
 - `pane < request` and `--handoff` also open nothing at first: they print instructions, and the model calls `pane --launch-*` with its text on stdin. The brief's file in `.handoffs/` holds the user's text between the two calls.
+- `pane < /command` is the exception: the script itself runs the command with `claude -p` and launches with its output. Don't have the conversation's model run it instead: `disable-model-invocation` forbids that for many commands.
 - `bin/window --new` only turns an optional name into `--name` and execs `pane --window`. Its `--raw` mode does the same by prepending text. Don't give it a payload grammar of its own.
 
 ## Constraints that are easy to break

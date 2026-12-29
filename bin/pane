@@ -6,6 +6,7 @@
 # A lone `^` opens nothing: it prints instructions for the model to launch its last suggestion.
 # `pane --raw` takes the arguments as unexpanded text on stdin and adds two forms, `< request`
 # and `--handoff text`. Like `^` they print instructions; the model then runs --launch-*.
+# A request that is itself a /command is run here with `claude -p`; its output is the prompt.
 set -euo pipefail
 
 usage='usage: pane [--dry-run] [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable] [--above|--below|--left|--right | --window [--name <n>]] [--focus] [--here] [< request | --handoff <text> | --handoff < request | ^ | --sh '\''<command>'\'' | claude [prompt] | [--] [/command args | shell command]]'
@@ -222,6 +223,31 @@ check_length() {
     [ "${#1}" -le 12000 ] || die "the prompt is too long for tmux (${#1} bytes, limit 12000); put the detail in a --handoff brief"
 }
 
+# `< /command args`: replace the command with its output. A second slash means a path, not a command.
+command=''
+if [ "$form" = request ] && [[ $text =~ ^/[A-Za-z0-9_:-]+([[:space:]]|$) ]]; then
+    command=$text
+    if [ "$dry" = 1 ]; then
+        text="\$(claude -p $(printf '%q' "$command"))"
+    else
+        # The user typed the command, so it goes in as a user prompt, which also runs commands
+        # that a model may not invoke. The child must not look nested, as in the pane itself.
+        rc=0
+        text=$(cd "$dir" && env -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION claude -p --no-session-persistence \
+            --append-system-prompt "A script passes your final message, verbatim, to a new claude session as its first prompt. Carry out the user's command, then reply with only its output. If the command produces a prompt or command for the user to paste or run, reply with exactly that text, unchanged. Add no introduction, code fence, notes or reminders. If the command does not exist, cannot be completed, or has nothing to pass on, reply with only one line: PANE_COMMAND_FAILED: and the reason." \
+            -- "$command" </dev/null) || rc=$?
+        text=$(ltrim "$text")
+        [ "$rc" = 0 ] || die "$command failed: ${text:-claude exited with status $rc}"
+        case "$text" in
+            '') die "$command printed nothing" ;;
+            *PANE_COMMAND_FAILED:*) die "$command gave no prompt: $(ltrim "${text##*PANE_COMMAND_FAILED:}")" ;;
+        esac
+    fi
+    # With --handoff, the output is the text that the brief accompanies.
+    form=text
+    if [ "$handoff" = 0 ]; then form='' launch=output; fi
+fi
+
 # Joins the prompt to the path of its brief.
 pointer=$'\n\nRead the handoff brief from the launching session first: '
 
@@ -280,9 +306,9 @@ EOT
 fi
 
 if [ -n "$launch" ]; then
-    text=$(cat)
+    [ "$launch" = output ] || text=$(cat)
     [ -n "$(ltrim "$text")" ] || die "--launch-$launch needs text on stdin"
-    if [ "$launch" != prompt ]; then
+    if [ -n "$brief" ]; then
         case "$brief" in *.md) ;; *) die "not a handoff brief: $brief" ;; esac
         if [ "${brief%/*}" != "$dir/.handoffs" ] || ! [ -f "$brief" ]; then
             die "not a handoff brief: $brief"
@@ -297,7 +323,7 @@ if [ -n "$launch" ]; then
         text=$prompt$pointer$brief
     fi
     check_length "$text"
-    if [ "$launch" != prompt ] && [ "$dry" = 0 ]; then
+    if [ -n "$brief" ] && [ "$dry" = 0 ]; then
         # The brief has to exist before claude starts. If the launch fails, put the user's text back.
         saved=$(cat "$brief")
         trap '[ $? = 0 ] || { printf "%s\n" "$saved" >"$brief"; } 2>/dev/null || :' EXIT
@@ -395,8 +421,11 @@ for i in "${!argv[@]}"; do
 done
 
 if [ "$dry" = 1 ]; then
+    # An unevaluated command is shown as the substitution it stands for.
+    if [ "$launch" = output ]; then unset "argv[$((${#argv[@]} - 1))]"; fi
     line=$(printf '%q ' "${argv[@]}")
     line=${line% }
+    [ "$launch" != output ] || line+=" \"$text\""
     if [ "$layout" = window ]; then
         lookup="\$(tmux display-message -p -t $(printf '%q' "$TMUX_PANE") '#{window_id}')"
         line=${line/@WINDOW@/$lookup}
@@ -408,4 +437,9 @@ fi
 "${argv[@]}"
 kind='split'
 if [ "$layout" = window ]; then kind=window; fi
+if [ "$launch" = output ]; then
+    # Not the output itself: a model reads this line, and could act on it.
+    printf 'pane: opened %s in new %s with the output of %s (%d lines)\n' "$mode" "$kind" "$command" "$(printf '%s\n' "$text" | wc -l)"
+    exit 0
+fi
 printf 'pane: opened %s in new %s: %s\n' "$mode" "$kind" "$what"

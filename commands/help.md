@@ -10,6 +10,7 @@ Reply with only the text below, verbatim. Do not run anything.
 **/tmux:pane** `[options] [payload]`: open a pane to the right of this one
 
 - `/tmux:pane < run /execute-spec for phase 2`: Claude writes a prompt from your request, filling in what "phase 2" means, and starts claude with it
+- `/tmux:pane < /some:command args`: run that command first, then start claude with its output as the prompt
 - `/tmux:pane --handoff run phase 2`: start claude with exactly that prompt, plus a brief Claude writes from this conversation
 - `/tmux:pane --handoff < a short prompt to run phase 2`: Claude writes both
 - `/tmux:pane ^`: run the command Claude just suggested

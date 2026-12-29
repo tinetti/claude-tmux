@@ -23,6 +23,7 @@ Requirements: tmux, and bash 3.2 or later (the stock macOS `/bin/bash` is fine).
 | `/pane vi ~/Desktop/f.txt` | A right-hand split running `vi` on that file |
 | `/pane ^` | A right-hand split running the command Claude just suggested |
 | `/pane --below --focus < create a new worktree for phase 2 and then run /execute-spec for it` | A split below running claude, with a prompt that names the actual spec and branch |
+| `/pane --below < /ideation:get-goal-prompt` | A split below running claude, with the `/goal` that command produced as its prompt |
 | `/pane --handoff run phase 2` | A right-hand split running claude with `run phase 2` and a brief written from this conversation |
 | `/window --new reviews --opus /mr:review 9` | A new window named `reviews` running `claude --model opus "/mr:review 9"` |
 
@@ -66,6 +67,7 @@ A new `claude` cannot see your conversation, so "phase 2" or "it" means nothing 
 | Form | Prompt the new claude gets | Brief |
 | --- | --- | --- |
 | `/pane < request` | Written by Claude from your request | None |
+| `/pane < /command args` | The output of `/command args` | None |
 | `/pane --handoff text` | Your text word for word, plus the brief's path | Written by Claude |
 | `/pane --handoff < request` | Written by Claude, plus the brief's path | Written by Claude |
 
@@ -76,6 +78,16 @@ The pane starts right away and the reply shows the prompt, so check it and inter
 Briefs are saved in `.handoffs/` in the directory the pane starts in. The folder contains its own `.gitignore`, so it never shows up in `git status`. Nothing deletes old briefs; remove them whenever you like. A brief stays behind, holding just your text, if no pane was opened.
 
 A prompt can be at most 12000 bytes, because tmux limits command length. `--handoff` cannot be combined with `^`, `--` or `--sh`. The same forms work after `/window --new [name]`.
+
+#### `< /command`: use a command's output
+
+When the request starts with a slash command, pane first runs that command with `claude -p`, in the directory the new pane will start in, and puts its output in place of `< /command args`. With `--handoff` in front, the new claude also gets a brief. To run the command itself in the new pane, leave out the `<`: `/pane /command args`.
+
+- The command runs in a separate session. It cannot see your conversation, so spell out paths and names in its arguments. It uses your default model, effort and permission mode; `--opus`, `--low` and so on apply to the new pane. It cannot ask you for permission or anything else.
+- It really runs, including anything it changes. The pane opens when it finishes; after two minutes Claude Code moves the wait to the background.
+- If it fails or has nothing to pass on, no pane opens and the reply gives the reason.
+- Only the start of the request counts: `< run /execute-spec for phase 2` is an ordinary request, and so is one that starts with a path such as `/etc/hosts`.
+- `--dry-run` shows the command as `$(claude -p ...)` without running it.
 
 ### `^`: run what Claude just suggested
 
