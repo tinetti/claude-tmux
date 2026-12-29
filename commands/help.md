@@ -18,6 +18,7 @@ Reply with only the text below, verbatim. Do not run anything.
 - `/tmux:pane --low`: start claude at low effort
 - `/tmux:pane vi notes.txt`: run a program
 - `/tmux:pane --sh 'just test | tail'`: run a shell command line, then leave a shell open
+- `/tmux:pane --sh`: open just a shell
 
 Options come before the payload:
 

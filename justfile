@@ -83,7 +83,12 @@ test-dry-run:
     # pane: --sh runs one shell string, then leaves a shell open in the pane
     wrap='unset CLAUDECODE CLAUDE_CODE_CHILD_SESSION; trap : INT; sh -c "$1"; exec "${SHELL:-sh}"'
     check sh-string 0 "$(q "${split[@]}" sh -c "$wrap" pane 'a | b && c')" -- "$tp" --dry-run --sh 'a | b && c'
-    check err-sh-empty 2 "pane: error: --sh needs one quoted command" -- "$tp" --dry-run --sh
+    # A bare --sh opens just a shell.
+    # shellcheck disable=SC2016 # expanded by the pane's sh, not here
+    just_shell='unset CLAUDECODE CLAUDE_CODE_CHILD_SESSION; exec "${SHELL:-sh}"'
+    check sh-bare 0 "$(q "${split[@]}" sh -c "$just_shell" pane)" -- "$tp" --dry-run --sh
+    check err-sh-bare-effort 2 "pane: error: --low applies only to claude (payload '--sh' is a shell command)" -- "$tp" --dry-run --low --sh
+    check err-sh-empty 2 "pane: error: --sh needs one quoted command" -- "$tp" --dry-run --sh ''
     check err-sh-unquoted 2 "pane: error: --sh needs one quoted command" -- "$tp" --dry-run --sh a b
     check err-sh-effort 2 "pane: error: --low applies only to claude" -- "$tp" --dry-run --low --sh a
 
@@ -220,6 +225,7 @@ test-dry-run:
     check_raw raw-single-quotes 0 "$(q "${split[@]}" echo 'a  b')" "$tp" "--dry-run echo 'a  b'"
     check_raw raw-double-quotes 0 "$(q "${split[@]}" echo "$HOME x")" "$tp" '--dry-run echo "$HOME x"'
     check_raw raw-sh 0 "$(q "${split[@]}" sh -c "$wrap" pane 'a | b && c')" "$tp" "--dry-run --sh 'a | b && c'"
+    check_raw raw-sh-bare 0 "$(q "${split[@]}" sh -c "$just_shell" pane)" "$tp" "--dry-run --sh"
     check_raw raw-dashdash 0 "$(q "${split[@]}" env /usr/bin/top)" "$tp" '--dry-run -- /usr/bin/top'
     check_raw raw-slash 0 "$(join "$(q "${split[@]}")" "$(q "${claude[@]}" --effort low '/x 1')")" "$tp" '--dry-run --low /x 1'
     check_raw raw-options-only 0 "$bare" "$tp" '--dry-run'
@@ -462,6 +468,16 @@ test-integration:
     t send-keys -t shc C-c
     sleep 1
     assert sh-pane-open-after-interrupt "$(t list-panes -t shc -F '#{pane_dead} #{pane_current_command}' 2>/dev/null | grep -vc sleep)" 1
+
+    # A bare --sh opens a live shell that does not look nested in Claude.
+    t set-environment -g CLAUDECODE 1
+    out="$(TMUX_PANE=$p0 "$tp" --window --name shb --sh)"
+    t set-environment -gu CLAUDECODE
+    assert sh-bare-output "$out" "pane: opened shell in new window"
+    t send-keys -t shb "echo \"up[\$CLAUDECODE]\" >'$tmp/shb-out'" Enter
+    sleep 1
+    assert sh-bare-usable "$(cat "$tmp/shb-out" 2>/dev/null)" "up[]"
+    assert sh-bare-stays-open "$(t display -p -t shb '#{pane_dead}' 2>/dev/null)" 0
 
     mkdir -p "$tmp/My App" "$tmp/a#Sb"
     printf '#!/bin/sh\ntouch "%s/ran"\n' "$tmp" >"$tmp/My App/x"
