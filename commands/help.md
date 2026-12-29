@@ -7,18 +7,16 @@ effort: low
 
 Reply with only the text below, verbatim. Do not run anything.
 
-**/tmux:pane** `[options] [payload]`: open a pane to the right of this one
+**/tmux:pane** `[options] [claude command]`: open a pane to the right of this one with claude "command args"
 
-- `/tmux:pane < run /execute-spec for phase 2`: Claude writes a prompt from your request, filling in what "phase 2" means, and starts claude with it
-- `/tmux:pane --handoff run phase 2`: start claude with exactly that prompt, plus a brief Claude writes from this conversation
-- `/tmux:pane --handoff < a short prompt to run phase 2`: Claude writes both
-- `/tmux:pane ^`: run the command Claude just suggested
-- `/tmux:pane /mr:review 123`: start claude with that prompt
-- `/tmux:pane claude fix the failing test`: start claude with a prompt that is not a slash command
+- `/tmux:pane < /get-goal-prompt docs/specs/feature-abc/contract-data.json`: Claude evaluates the arguments to the right of the `<` and starts claude with the result
+- `/tmux:pane --handoff run phase 2`: start claude with exactly that prompt, using a brief Claude handoff document generated from this conversation
+- `/tmux:pane ^`: run the last command Claude just suggested
+- `/tmux:pane /mr:review 123`: start claude with a slash command prompt
+- `/tmux:pane fix the failing test`: start claude with a prompt that is not a slash command
 - `/tmux:pane --low`: start claude at low effort
-- `/tmux:pane vi notes.txt`: run a program
-- `/tmux:pane --sh 'just test | tail'`: run a shell command line, then leave a shell open
-- `/tmux:pane --sh`: open just a shell
+- `/tmux:pane --sh vi notes.txt`: run a program from a shell command line
+- `/tmux:pane --sh just test | tail`: run a shell command line, then leave a shell open
 
 Options come before the payload:
 
@@ -29,6 +27,7 @@ Options come before the payload:
 - Directory: panes start in the project root; `--here` starts in Claude's current directory
 - `--`: treat the payload as a program, even if it starts with `/` or `claude`
 - `--dry-run`: print the tmux command instead of running it
+- `--worktree`: use the current worktree instead of the root
 
 **/tmux:window**: rename this window or open a new one
 

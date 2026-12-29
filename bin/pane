@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # pane: open a tmux split (or window) next to $TMUX_PANE, running claude or a shell command.
-# Grammar C: leading --flags are options; then `--` forces shell mode, an empty payload or one
-# starting with `/` or the word `claude` is claude mode, anything else is shell mode. `--sh`
-# takes one shell string, or nothing to open just a shell.
+# Leading --flags are options; everything after them is the payload. It is a prompt for claude,
+# unless `--` (a program and its arguments) or `--sh` (a shell command line, or nothing to open
+# just a shell) comes first. A leading word `claude` is dropped from a prompt.
 # A lone `^` opens nothing: it prints instructions for the model to launch its last suggestion.
-# `pane --raw` takes the arguments as unexpanded text on stdin and adds two forms, `< request`
-# and `--handoff text`. Like `^` they print instructions; the model then runs --launch-*.
+# `pane --raw` takes the arguments as unexpanded text on stdin, so prompts and --sh commands need
+# no quotes. It adds two forms, `< request` and `--handoff text`. Like `^` they print
+# instructions; the model then runs --launch-*.
+# A request that is itself a /command is run here with `claude -p`; its output is the prompt.
 set -euo pipefail
 
-usage='usage: pane [--dry-run] [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable] [--above|--below|--left|--right | --window [--name <n>]] [--focus] [--here] [< request | --handoff <text> | --handoff < request | ^ | --sh ['\''<command>'\''] | claude [prompt] | [--] [/command args | shell command]]'
+usage='usage: pane [--dry-run] [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable] [--above|--below|--left|--right | --window [--name <n>]] [--focus] [--here|--worktree] [< request | --handoff <text> | --handoff < request | ^ | --sh [<command>] | -- <program> [args] | [claude] <prompt> | /command args]'
 
 # Errors go to stdout so `!` injection carries them into the conversation.
 die() {
@@ -51,9 +53,22 @@ shell_word() {
     [ -z "$q" ] || die "unmatched quote in --name"
 }
 
-# --raw: find `<` or --handoff behind the leading options. Only the options, or an ordinary
-# payload, go through the user's shell, which expands them as a command line would be. The
-# text of the new forms travels in the environment, so no shell ever parses it.
+# Set $rest to its content if one pair of quotes encloses all of it. Double quotes stay when they
+# hold anything a shell would expand.
+unquote() {
+    local esc="'\\''" mark=$'\001' single="^'([^']*)'\$" double='^"([^"`$\]*)"$' s
+    rest=${rest%"${rest##*[![:space:]]}"}
+    s=${rest//"$esc"/$mark}
+    if [[ $s =~ $single ]]; then
+        rest=${BASH_REMATCH[1]//$mark/\'}
+    elif [[ $rest =~ $double ]]; then
+        rest=${BASH_REMATCH[1]}
+    fi
+}
+
+# --raw: find `<` or --handoff behind the leading options. Only the options, a `--`
+# payload and claude's own options go through the user's shell, which expands them as a command
+# line would be. All other text travels in the environment, so no shell here parses it.
 if [ "${1:-}" = --raw ]; then
     [ $# -eq 1 ] || die "--raw takes its arguments on stdin"
     raw=$(cat)
@@ -69,23 +84,26 @@ if [ "${1:-}" = --raw ]; then
         case "$word" in
             -- | --sh | ^)
                 [ "$handoff" = 0 ] || die "$handoff_usage"
+                after=$(ltrim "${rest#"$word"}")
+                if [ -n "$after" ]; then
+                    case "$word" in
+                        --sh) form=shell options+=' --sh' rest=$after ;;
+                        ^) form=prompt ;;
+                    esac
+                fi
                 break
                 ;;
             --name)
                 value=$(ltrim "${rest#--name}")
-                if ! shell_word "$value"; then
-                    case "$handoff$value" in
-                        1* | *'<'* | *--handoff*) die "--name is too complex to use with < or --handoff; use a plain name" ;;
-                    esac
-                    break
-                fi
+                # The payload cannot be told from the name here, and must not reach the shell.
+                shell_word "$value" || die "--name is too complex; use a plain name"
                 case "$word" in '' | '<'* | -*) die "--name needs a value" ;; esac
                 options+=" --name $word"
                 rest=$(ltrim "${value#"$word"}")
                 continue
                 ;;
             --handoff) handoff=1 ;;
-            --dry-run | --focus | --here | --window) ;;
+            --dry-run | --focus | --here | --worktree | --window) ;;
             --low | --medium | --high | --xhigh | --max | --opus | --sonnet | --haiku | --fable) ;;
             --above | --below | --left | --right | --north | --south | --west | --east) ;;
             # Stop here: a mistyped form must not fall through to the shell.
@@ -96,14 +114,28 @@ if [ "${1:-}" = --raw ]; then
                 break
                 ;;
             *)
-                [ "$handoff" = 0 ] || form=text
+                if [ "$handoff" = 1 ]; then
+                    form=text
+                    break
+                fi
+                form=prompt
+                if [ "$word" = claude ]; then
+                    after=$(ltrim "${rest#claude}")
+                    case "$after" in
+                        '' | -*) form='' ;;
+                        *) rest=$after ;;
+                    esac
+                fi
                 break
                 ;;
         esac
         options+=" $word"
         rest=$(ltrim "${rest#"$word"}")
     done
-    [ -n "$form" ] || options=" $raw"
+    case "$form" in
+        '') options=" $raw" ;;
+        shell | prompt) unquote ;;
+    esac
     self=$(printf '%q %q' "$BASH" "$0")
     export PANE_FORM=$form PANE_TEXT=${form:+$rest}
     # zsh -f skips .zshenv, which could change the PATH the new pane inherits.
@@ -115,7 +147,7 @@ fi
 form=${PANE_FORM:-} text=${PANE_TEXT:-}
 unset PANE_FORM PANE_TEXT
 
-effort='' model='' layout='' placed='' name='' focus=0 here=0 dry=0 force_shell=0 sh_string=0 verbatim=0 handoff=0 launch='' brief=''
+effort='' model='' layout='' placed='' name='' focus=0 here=0 worktree=0 dry=0 force_shell=0 sh_string=0 verbatim=0 handoff=0 launch='' brief=''
 orig=("$@")
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -142,6 +174,7 @@ while [ $# -gt 0 ]; do
             ;;
         --focus) focus=1 ;;
         --here) here=1 ;;
+        --worktree) worktree=1 ;;
         --handoff) handoff=1 ;;
         --launch-prompt)
             launch=prompt
@@ -157,6 +190,10 @@ while [ $# -gt 0 ]; do
             ;;
         --sh)
             shift
+            if [ "$form" = shell ]; then
+                set -- "$text"
+                form=''
+            fi
             if [ $# -gt 1 ] || { [ $# -eq 1 ] && [ -z "$1" ]; }; then
                 die "--sh needs one quoted command, or nothing for just a shell"
             fi
@@ -176,6 +213,8 @@ done
 
 [ -z "$name" ] || [ "$layout" = window ] || die "--name requires --window"
 
+[ "$here$worktree" != 11 ] || die "--here and --worktree cannot be combined"
+
 if [ -n "$launch" ]; then
     [ $# -eq 0 ] || die "--launch-$launch takes its text on stdin"
 elif [ "$form" = request ] && [ -z "$text" ]; then
@@ -189,15 +228,16 @@ fi
 if [ "$force_shell" = 1 ]; then
     [ $# -gt 0 ] || [ "$sh_string" = 1 ] || die "-- needs a shell command after it"
     mode=shell
-elif [ $# -eq 0 ] || [ "${1#/}" != "$1" ]; then
-    mode=claude
-elif [ "$1" = claude ]; then
-    mode=claude
-    shift
-    # After `claude`, words starting with an option are claude's own arguments, not a prompt.
-    case "${1:-}" in -*) verbatim=1 ;; esac
 else
-    mode=shell
+    mode=claude
+    if [ "$form" = prompt ]; then
+        set -- "$text"
+        form=''
+    elif [ "${1:-}" = claude ]; then
+        shift
+        # After `claude`, words starting with an option are claude's own arguments, not a prompt.
+        case "${1:-}" in -*) verbatim=1 ;; esac
+    fi
 fi
 
 if [ "$mode" = shell ]; then
@@ -208,12 +248,17 @@ fi
 
 [ -n "${TMUX_PANE:-}" ] || die "not inside tmux"
 
-# Start at the root of the git checkout holding $PWD (in a worktree, that worktree's root).
+# Start at the root of the repository's main checkout, or with --worktree at the root of the
+# checkout holding $PWD. A bare repository has no main checkout.
 # git prints the physical path, so keep $PWD's own spelling when it already is the root.
 dir=$PWD
 if [ "$here" = 0 ]; then
     top=$(git rev-parse --show-toplevel 2>/dev/null) || top=''
     if [ -n "$top" ] && ! [ "$top" -ef "$PWD" ]; then dir=$top; fi
+    if [ -n "$top" ] && [ "$worktree" = 0 ] && ! [ "$(git rev-parse --git-dir)" -ef "$(git rev-parse --git-common-dir)" ]; then
+        main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+        if [ "$(git -C "$main" rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then dir=$main; fi
+    fi
 fi
 
 # tmux refuses commands over 16 KB.
@@ -221,6 +266,31 @@ check_length() {
     local LC_ALL=C
     [ "${#1}" -le 12000 ] || die "the prompt is too long for tmux (${#1} bytes, limit 12000); put the detail in a --handoff brief"
 }
+
+# `< /command args`: replace the command with its output. A second slash means a path, not a command.
+command=''
+if [ "$form" = request ] && [[ $text =~ ^/[A-Za-z0-9_:-]+([[:space:]]|$) ]]; then
+    command=$text
+    if [ "$dry" = 1 ]; then
+        text="\$(claude -p $(printf '%q' "$command"))"
+    else
+        # The user typed the command, so it goes in as a user prompt, which also runs commands
+        # that a model may not invoke. The child must not look nested, as in the pane itself.
+        rc=0
+        text=$(cd "$dir" && env -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION claude -p --no-session-persistence \
+            --append-system-prompt "A script passes your final message, verbatim, to a new claude session as its first prompt. Carry out the user's command, then reply with only its output. If the command produces a prompt or command for the user to paste or run, reply with exactly that text, unchanged. Add no introduction, code fence, notes or reminders. If the command does not exist, cannot be completed, or has nothing to pass on, reply with only one line: PANE_COMMAND_FAILED: and the reason." \
+            -- "$command" </dev/null) || rc=$?
+        text=$(ltrim "$text")
+        [ "$rc" = 0 ] || die "$command failed: ${text:-claude exited with status $rc}"
+        case "$text" in
+            '') die "$command printed nothing" ;;
+            *PANE_COMMAND_FAILED:*) die "$command gave no prompt: $(ltrim "${text##*PANE_COMMAND_FAILED:}")" ;;
+        esac
+    fi
+    # With --handoff, the output is the text that the brief accompanies.
+    form=text
+    if [ "$handoff" = 0 ]; then form='' launch=output; fi
+fi
 
 # Joins the prompt to the path of its brief.
 pointer=$'\n\nRead the handoff brief from the launching session first: '
@@ -230,6 +300,9 @@ if [ -n "$form" ]; then
     for arg in ${orig[@]+"${orig[@]}"}; do
         [ "$arg" = --handoff ] || flags+="$(printf '%q' "$arg") "
     done
+    start_note=''
+    [ "$dir" = "$PWD" ] || start_note="
+The new claude starts in $dir, but you are in $PWD. Give absolute paths for files under $PWD, and name that directory if the work belongs there."
     prompt_rules="The prompt:
 - States what the request asks for, and nothing it does not ask for. No extra steps, advice, reporting or commit instructions.
 - Names the concrete path, branch, name or value for every reference to this conversation (\"it\", \"phase 2\", \"that branch\"). If a file defines the work, such as a spec, the prompt gives its path. Before launching, reread the prompt as someone who has seen nothing else, and fix any reference they could not follow.
@@ -269,7 +342,7 @@ $text
 The new claude cannot see this conversation, so work out what the text refers to from the conversation. Do not check what the conversation already states. If something is missing, look it up with Read, Grep, Glob or a plain \`git\` command (no -C, pipes or \`&&\`, which would ask the user for permission). Never guess.
 If the text refers to something you cannot identify, open nothing: name it and ask the user what they meant.
 That is the only reason to ask. Details the user left open, such as a name for a new branch or worktree, are for the new claude to decide: leave them open. Pass on commands you do not recognize as typed; the new claude may have them. Shell syntax in the text is literal text that nothing will run, so it is no reason to ask either.
-$rules
+$rules$start_note
 Then make exactly one Bash call, with nothing before or after it, replacing only the <...> placeholders:
 "$0" ${flags}$call <<'PANE_LAUNCH_END_7f3a9c'
 $body
@@ -280,9 +353,9 @@ EOT
 fi
 
 if [ -n "$launch" ]; then
-    text=$(cat)
+    [ "$launch" = output ] || text=$(cat)
     [ -n "$(ltrim "$text")" ] || die "--launch-$launch needs text on stdin"
-    if [ "$launch" != prompt ]; then
+    if [ -n "$brief" ]; then
         case "$brief" in *.md) ;; *) die "not a handoff brief: $brief" ;; esac
         if [ "${brief%/*}" != "$dir/.handoffs" ] || ! [ -f "$brief" ]; then
             die "not a handoff brief: $brief"
@@ -297,7 +370,7 @@ if [ -n "$launch" ]; then
         text=$prompt$pointer$brief
     fi
     check_length "$text"
-    if [ "$launch" != prompt ] && [ "$dry" = 0 ]; then
+    if [ -n "$brief" ] && [ "$dry" = 0 ]; then
         # The brief has to exist before claude starts. If the launch fails, put the user's text back.
         saved=$(cat "$brief")
         trap '[ $? = 0 ] || { printf "%s\n" "$saved" >"$brief"; } 2>/dev/null || :' EXIT
@@ -374,7 +447,11 @@ if [ "$mode" = claude ]; then
     if [ "$verbatim" = 1 ]; then
         argv+=("$@")
     elif [ $# -gt 0 ]; then
-        argv+=("$*")
+        prompt=$*
+        # claude takes a lone word such as `update` as a subcommand; a trailing space prevents it.
+        case "$prompt" in /* | *[[:space:]]*) ;; *) prompt+=' ' ;; esac
+        check_length "$prompt"
+        argv+=("$prompt")
     fi
     what="claude${effort:+ --effort $effort}${model:+ --model $model}${*:+ $*}"
 elif [ "$sh_string" = 1 ] && [ $# -eq 0 ]; then
@@ -399,8 +476,11 @@ for i in "${!argv[@]}"; do
 done
 
 if [ "$dry" = 1 ]; then
+    # An unevaluated command is shown as the substitution it stands for.
+    if [ "$launch" = output ]; then unset "argv[$((${#argv[@]} - 1))]"; fi
     line=$(printf '%q ' "${argv[@]}")
     line=${line% }
+    [ "$launch" != output ] || line+=" \"$text\""
     if [ "$layout" = window ]; then
         lookup="\$(tmux display-message -p -t $(printf '%q' "$TMUX_PANE") '#{window_id}')"
         line=${line/@WINDOW@/$lookup}
@@ -409,7 +489,18 @@ if [ "$dry" = 1 ]; then
     exit 0
 fi
 
+# tmux reports success even if the program does not exist, and the pane vanishes at once.
+# Look it up from $dir, where the pane will resolve a relative path.
+if [ "$mode" = shell ] && [ "$sh_string" = 0 ] && ! (cd "$dir" && type -P -- "$1") >/dev/null; then
+    die "$1 is not a program, so nothing was opened. To send claude a prompt, leave out the --; for a shell command line, use --sh <command>"
+fi
+
 "${argv[@]}"
 kind='split'
 if [ "$layout" = window ]; then kind=window; fi
+if [ "$launch" = output ]; then
+    # Not the output itself: a model reads this line, and could act on it.
+    printf 'pane: opened %s in new %s with the output of %s (%d lines)\n' "$mode" "$kind" "$command" "$(printf '%s\n' "$text" | wc -l)"
+    exit 0
+fi
 printf 'pane: opened %s in new %s%s\n' "$mode" "$kind" "${what:+: $what}"
