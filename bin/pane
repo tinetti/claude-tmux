@@ -438,6 +438,12 @@ if [ "$dry" = 1 ]; then
     exit 0
 fi
 
+# tmux reports success even if the program does not exist, and the pane vanishes at once.
+# Look it up from $dir, where the pane will resolve a relative path.
+if [ "$mode" = shell ] && [ "$sh_string" = 0 ] && ! (cd "$dir" && type -P -- "$1") >/dev/null; then
+    die "$1 is not a program, so nothing was opened. To send claude a prompt, put claude in front (claude <prompt>) or use < <request>; for shell syntax, use --sh '<command>'"
+fi
+
 "${argv[@]}"
 kind='split'
 if [ "$layout" = window ]; then kind=window; fi

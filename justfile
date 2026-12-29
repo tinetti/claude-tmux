@@ -503,6 +503,26 @@ test-integration:
     assert subdir-opens-at-root "$(t display -p -t rooted '#{b:pane_current_path}')" 'repo#S'
     assert here-opens-in-subdir "$(t display -p -t here '#{b:pane_current_path}')" deep
 
+    # A payload that is no program, such as a prompt without `claude`, opens nothing and says so.
+    before="$(t list-panes -a | wc -l)"
+    for opts in '' '--window' '--'; do
+        rc=0
+        # shellcheck disable=SC2086 # empty means no option
+        out="$(TMUX_PANE=$p0 "$tp" $opts nosuchprog-x steps 3 and 4)" || rc=$?
+        assert "unknown-program-exit $opts" "$rc" 2
+        assert "unknown-program-message $opts" "${out%%.*}" "pane: error: nosuchprog-x is not a program, so nothing was opened"
+    done
+    assert unknown-program-none-opened "$(t list-panes -a | wc -l)" "$before"
+    # A relative path counts from where the pane starts, not from $PWD.
+    printf '#!/bin/sh\ntouch "%s/rel-ran"\n' "$tmp" >"$tmp/repo#S/tool"
+    chmod +x "$tmp/repo#S/tool"
+    (cd "$tmp/repo#S/deep" && TMUX_PANE=$p0 "$tp" --window ./tool) >/dev/null
+    rc=0
+    (cd "$tmp/repo#S/deep" && TMUX_PANE=$p0 "$tp" --window --here ./tool) >/dev/null || rc=$?
+    sleep 0.5
+    assert relative-program-from-root "$([ -e "$tmp/rel-ran" ] && echo yes || echo no)" yes
+    assert relative-program-missing-here "$rc" 2
+
     for n in 'fix #S bug' '-foo' 'semi;'; do
         TMUX_PANE=$p0 "$tw" --rename "$n" >/dev/null 2>&1 || true
         assert "rename-literal $n" "$(t display -p -t "$w0" '#{window_name}')" "$n"

@@ -42,7 +42,7 @@ Options come first. The first word that is not an option starts the payload, and
 
 - **claude mode**: there is no payload, or its first word starts with `/` or is `claude`. A new `claude` starts, and the payload words (without the leading `claude`) are joined into its prompt, so the prompt needs no quotes. A prompt that is not a slash command needs the `claude` in front.
   If the word after `claude` starts with `-`, the rest is passed to `claude` as separate arguments: `/pane claude --resume`. To run a `claude` subcommand, use `--`: `/pane -- claude mcp list`.
-- **shell mode**: anything else, or anything after `--`. The payload words run as a command, exactly as received and without a shell.
+- **shell mode**: anything else, or anything after `--`. The payload words run as a command, exactly as received and without a shell. If the first word is not a program, nothing opens and you get an error. A prompt whose first word happens to be a program, such as `find the bug`, does run that program, so put `claude` in front of prompts.
 
 | Flag | Effect |
 | --- | --- |
