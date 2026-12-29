@@ -2,14 +2,14 @@
 # pane: open a tmux split (or window) next to $TMUX_PANE, running claude or a shell command.
 # Grammar C: leading --flags are options; then `--` forces shell mode, an empty payload or one
 # starting with `/` or the word `claude` is claude mode, anything else is shell mode. `--sh`
-# takes one shell string.
+# takes one shell string, or nothing to open just a shell.
 # A lone `^` opens nothing: it prints instructions for the model to launch its last suggestion.
 # `pane --raw` takes the arguments as unexpanded text on stdin and adds two forms, `< request`
 # and `--handoff text`. Like `^` they print instructions; the model then runs --launch-*.
 # A request that is itself a /command is run here with `claude -p`; its output is the prompt.
 set -euo pipefail
 
-usage='usage: pane [--dry-run] [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable] [--above|--below|--left|--right | --window [--name <n>]] [--focus] [--here] [< request | --handoff <text> | --handoff < request | ^ | --sh '\''<command>'\'' | claude [prompt] | [--] [/command args | shell command]]'
+usage='usage: pane [--dry-run] [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable] [--above|--below|--left|--right | --window [--name <n>]] [--focus] [--here] [< request | --handoff <text> | --handoff < request | ^ | --sh ['\''<command>'\''] | claude [prompt] | [--] [/command args | shell command]]'
 
 # Errors go to stdout so `!` injection carries them into the conversation.
 die() {
@@ -158,8 +158,8 @@ while [ $# -gt 0 ]; do
             ;;
         --sh)
             shift
-            if [ $# -ne 1 ] || [ -z "$1" ]; then
-                die "--sh needs one quoted command"
+            if [ $# -gt 1 ] || { [ $# -eq 1 ] && [ -z "$1" ]; }; then
+                die "--sh needs one quoted command, or nothing for just a shell"
             fi
             force_shell=1 sh_string=1
             break
@@ -188,7 +188,7 @@ elif [ -n "$form" ] && [ $# -gt 0 ]; then
 fi
 
 if [ "$force_shell" = 1 ]; then
-    [ $# -gt 0 ] || die "-- needs a shell command after it"
+    [ $# -gt 0 ] || [ "$sh_string" = 1 ] || die "-- needs a shell command after it"
     mode=shell
 elif [ $# -eq 0 ] || [ "${1#/}" != "$1" ]; then
     mode=claude
@@ -203,7 +203,7 @@ fi
 
 if [ "$mode" = shell ]; then
     for flag in "$effort" "$model"; do
-        [ -z "$flag" ] || die "--$flag applies only to claude (payload '$1' is a shell command)"
+        [ -z "$flag" ] || die "--$flag applies only to claude (payload '${1:---sh}' is a shell command)"
     done
 fi
 
@@ -403,6 +403,10 @@ if [ "$mode" = claude ]; then
         argv+=("$*")
     fi
     what="claude${effort:+ --effort $effort}${model:+ --model $model}${*:+ $*}"
+elif [ "$sh_string" = 1 ] && [ $# -eq 0 ]; then
+    # shellcheck disable=SC2016 # expanded by the pane's sh, not here
+    argv+=(sh -c 'unset CLAUDECODE CLAUDE_CODE_CHILD_SESSION; exec "${SHELL:-sh}"' pane)
+    what=''
 elif [ "$sh_string" = 1 ]; then
     # The trap keeps the outer sh alive through ctrl-c, so the pane always ends in a shell.
     # shellcheck disable=SC2016 # expanded by the pane's sh, not here
@@ -442,4 +446,4 @@ if [ "$launch" = output ]; then
     printf 'pane: opened %s in new %s with the output of %s (%d lines)\n' "$mode" "$kind" "$command" "$(printf '%s\n' "$text" | wc -l)"
     exit 0
 fi
-printf 'pane: opened %s in new %s: %s\n' "$mode" "$kind" "$what"
+printf 'pane: opened %s in new %s%s\n' "$mode" "$kind" "${what:+: $what}"

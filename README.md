@@ -35,7 +35,7 @@ Focus stays in your current pane unless you pass `--focus`. Only you can run the
 /pane [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable]
         [--above|--below|--left|--right | --window [--name <n>]] [--focus] [--here] [--dry-run]
         [< request | --handoff <text> | --handoff < request | ^ |
-         --sh '<command>' | claude [prompt ...] | [--] [payload ...]]
+         --sh ['<command>'] | claude [prompt ...] | [--] [payload ...]]
 ```
 
 Options come first. The first word that is not an option starts the payload, and everything after it, including words that look like flags, belongs to the payload. The payload decides the mode:
@@ -58,6 +58,7 @@ Options come first. The first word that is not an option starts the payload, and
 | `--here` | Start in Claude's current directory instead of the project root. |
 | `--` | Force shell mode, for example `/pane -- /usr/bin/top`. |
 | `--sh '<command>'` | Run one quoted shell command line, so pipes and `&&` work, then leave a shell open in the pane. |
+| `--sh` | With nothing after it, open just a shell. |
 | `--dry-run` | Print the tmux command instead of running it. |
 
 ### `<` and `--handoff`: hand work to a new claude
