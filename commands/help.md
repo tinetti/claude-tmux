@@ -22,6 +22,7 @@ Options come before the payload:
 - Model (claude only): `--opus` `--sonnet` `--haiku` `--fable`
 - Placement: `--right` (default), `--left`, `--above`, `--below`, or `--window [--name <n>]`; add `--focus` to move there
 - Compass aliases: `--north` (above), `--south` (below), `--east` (right), `--west` (left)
+- Directory: panes start in the project root; `--here` starts in Claude's current directory
 - `--`: treat the payload as a program, even if it starts with `/` or `claude`
 - `--dry-run`: print the tmux command instead of running it
 
