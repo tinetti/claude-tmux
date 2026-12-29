@@ -1,0 +1,235 @@
+{
+  "projectName": "Pane Prompts",
+  "slug": "pane-prompts",
+  "date": "2026-12-28",
+  "status": "Approved",
+  "gates": {
+    "dimensions": [
+      {
+        "key": "problem",
+        "label": "Problem Clarity",
+        "status": "ready",
+        "evidence": "The user's example, `/tmux:pane --below --focus <create a new worktree for phase 2 and then run /execute-spec for it>`, runs as a program today, and the new claude could not know what 'phase 2' or 'it' mean."
+      },
+      {
+        "key": "goals",
+        "label": "Goal Definition",
+        "status": "ready",
+        "evidence": "Three exact invocations given by the user must work as typed, and every existing test-dry-run and test-integration case must still pass."
+      },
+      {
+        "key": "criteria",
+        "label": "Success Criteria",
+        "status": "ready",
+        "evidence": "Named dry-run, integration and live-model test cases cover each goal, plus one explicit judgment call for an interactive session."
+      },
+      {
+        "key": "scope",
+        "label": "Scope Boundaries",
+        "status": "ready",
+        "evidence": "The user confirmed the in and out lists and added /tmux:window --new."
+      },
+      {
+        "key": "consistency",
+        "label": "Consistency",
+        "status": "ready",
+        "evidence": "Briefs inside the repo and a clean git status are reconciled by a self-ignoring .handoffs/ folder; raw-text parsing and existing shell expansion are reconciled by limiting raw handling to the new forms."
+      }
+    ]
+  },
+  "problem": [
+    "During a long conversation, such as an ideation session, the user wants to hand the next piece of work to a new claude in a tmux pane by describing it in plain words: 'create a new worktree for phase 2 and then run /execute-spec for it'. The new session cannot see the conversation, so 'phase 2' and 'it' mean nothing to it. The user has to write out paths, branches and decisions by hand.",
+    "/tmux:pane also cannot take such text. A payload that does not start with `/` or `claude` runs as a program, and arguments are pasted into a shell line. Measured on Claude Code 2.1.358: an apostrophe fails with `unmatched '`, and an inner `>` is treated as a redirect."
+  ],
+  "goals": [
+    "`/tmux:pane < request`, `/tmux:pane --handoff text` and `/tmux:pane --handoff < request` each open a working claude pane from one typed line, and the same forms work in `/tmux:window --new [name]`, with apostrophes, quotes, `$(...)`, backticks, `*`, `;`, `<`, `>` and newlines in the text arriving unchanged and never being executed.",
+    "The new session can act without seeing the launching conversation: a generated prompt or brief names the concrete paths and branches that the request refers to. When a reference is unclear, no pane opens and Claude asks.",
+    "Every existing /tmux:pane and /tmux:window invocation behaves as before, including `~`, glob and quote handling and `^`. Ordinary payloads are still expanded by the user's own shell; the only accepted difference is that unexported variables and aliases are not visible."
+  ],
+  "successCriteria": [
+    {
+      "criterion": "Dry-run cases with ids starting `prompt-` cover, for pane: the three forms, options before the marker, each awkward character class in Goal 1, a `<` later in an ordinary payload staying ordinary, an empty request, --handoff with nothing after it, --handoff combined with `^`, `--` or --sh, and outside tmux; empty, incomplete, combined and outside-tmux cases are errors. For window --new they cover only what window handles: each form with and without a name, and one awkward text surviving delegation. The spec fixes the case ids. At least 18 pass and none fail.",
+      "check": {
+        "cmd": "out=$(just test-dry-run) && ! printf '%s\\n' \"$out\" | grep -q '^FAIL:' && [ \"$(printf '%s\\n' \"$out\" | grep -c '^PASS: prompt-')\" -ge 18 ]",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "The unmodified dry-run and integration tests from ba465ab pass against the new scripts.",
+      "check": {
+        "cmd": "t=$(mktemp -d) && git archive ba465ab justfile | tar -x -C \"$t\" && cp -R bin \"$t/\" && (cd \"$t\" && just test-dry-run && just test-integration)",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "Dry-run cases with ids starting `raw-` feed raw text through the new stdin intake for pane and window and get the argv expected today: `~`, a matching glob, a non-matching glob (an error, as in zsh), single and double quotes, `--sh '...'`, `^`, `--`, `--rename` and empty input. At least 10 pass and none fail.",
+      "check": {
+        "cmd": "out=$(just test-dry-run) && ! printf '%s\\n' \"$out\" | grep -q '^FAIL:' && [ \"$(printf '%s\\n' \"$out\" | grep -c '^PASS: raw-')\" -ge 10 ]",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "On an isolated tmux server, integration cases with ids starting `prompt-` show that a stub claude receives the exact multi-line prompt, that text containing `$(...)` is not executed, that a brief is written under .handoffs/ at the project root and its absolute path reaches the new session, and that `git status --porcelain` stays empty. At least 6 pass and none fail.",
+      "check": {
+        "cmd": "out=$(just test-integration) && ! printf '%s\\n' \"$out\" | grep -q '^FAIL:' && [ \"$(printf '%s\\n' \"$out\" | grep -c '^PASS: prompt-')\" -ge 6 ]",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "With real claude, the real command files, default permissions and user settings excluded, `just test-live` shows: all three forms launch with no permission denial from a planted conversation holding a stale spec beside the current one; the generated prompt or brief names the current spec and the phase 1 branch; --handoff text with an apostrophe, backtick, `$(touch sentinel)`, inner `>` and a newline arrives word for word with no sentinel file, for pane and for window; `/tmux:window --new name < request` launches; and an unresolvable reference opens nothing while the run succeeds and the reply asks about that reference. The recipe fails clearly if claude is missing or logged out. At least 6 pass and none fail.",
+      "check": {
+        "cmd": "out=$(just test-live) && ! printf '%s\\n' \"$out\" | grep -q '^FAIL:' && [ \"$(printf '%s\\n' \"$out\" | grep -c '^PASS: live-')\" -ge 6 ]",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "The scripts pass shellcheck and the plugin manifest and commands validate.",
+      "check": {
+        "cmd": "just lint && claude plugin validate .",
+        "expect": "exits 0"
+      }
+    },
+    {
+      "criterion": "In an interactive session inside tmux, the user's three forms, and one through /tmux:window --new, open panes that start the intended work, and the reply shows the generated prompt or the brief's path.",
+      "check": {
+        "judgment": "The user runs the four commands in a real conversation and reads the reply and the new pane."
+      }
+    }
+  ],
+  "scope": {
+    "mvp": [
+      {
+        "item": "Raw argument intake: pane.md and window.md pass $ARGUMENTS on stdin through a heredoc with a quoted, long, unlikely delimiter. Form detection lives only in bin/pane; bin/window handles its action and optional name, then forwards the remaining raw text. Ordinary payloads are expanded by the user's $SHELL.",
+        "reason": "The quoted heredoc was measured to carry every awkward character intact; using the same shell protects Goal 3."
+      },
+      {
+        "item": "`<` as the first word after the options: everything after it is a request, and the launching session's model writes a self-contained prompt from it. It passes the text back to bin/pane on stdin in one pre-approved Bash call.",
+        "reason": "The user's first form. No closing mark is needed."
+      },
+      {
+        "item": "`--handoff text`: the model writes a brief and passes it to bin/pane on stdin; the script saves the file. The new claude gets the user's text word for word plus the brief's absolute path. The script holds the text between the two calls in a uniquely named file under .handoffs/, so the model never retypes it.",
+        "reason": "The user's second form."
+      },
+      {
+        "item": "`--handoff < request`: the model writes both the prompt and the brief.",
+        "reason": "The user's third form."
+      },
+      {
+        "item": "Briefs live in .handoffs/ in the pane's starting directory (the project root, or $PWD with --here or outside git), which contains a .gitignore of `*`.",
+        "reason": "The user chose an ignored folder inside the repo; a self-ignoring folder needs no edit to tracked or global ignore files."
+      },
+      {
+        "item": "The pane starts at once and the reply shows the generated prompt or brief path. An unclear reference opens nothing and asks.",
+        "reason": "User decision; matches how `^` behaves."
+      },
+      {
+        "item": "The same three forms in /tmux:window --new [name], by delegating to pane. window.md also allows bin/pane and lets the model follow the printed instructions.",
+        "reason": "User decision; window already hands off to pane."
+      },
+      {
+        "item": "A `just test-live` recipe using real claude, kept out of `just test`, plus README, help and CLAUDE.md updates.",
+        "reason": "Model behaviour needs its own check; it needs a login and network access and costs money."
+      },
+      {
+        "item": "Distribution, not goal-driven: version 0.5.0 and a PR to main.",
+        "reason": "How this plugin is released."
+      }
+    ],
+    "outOfScope": [
+      {
+        "item": "A review step before launch",
+        "reason": "The user chose to start right away."
+      },
+      {
+        "item": "Forking the conversation into the new pane",
+        "reason": "Starts the new session with a large, used context; forking a session that is still open is undocumented."
+      },
+      {
+        "item": "Worktree flags",
+        "reason": "The prompt asks the new claude to create the worktree."
+      },
+      {
+        "item": "Automatic cleanup of old briefs",
+        "reason": "The files are small, ignored and easy to delete by hand."
+      },
+      {
+        "item": "Inheriting the parent's permission mode, model or effort",
+        "reason": "Ruled out in the original claude-tmux contract; unchanged here."
+      },
+      {
+        "item": "Raw-text handling for ordinary payloads, including `claude ...`",
+        "reason": "Goal 3 keeps today's shell expansion, so an unescaped apostrophe there still fails."
+      },
+      {
+        "item": "Text containing the exact heredoc delimiter on its own line",
+        "reason": "The command file cannot guard against it; a long delimiter makes it very unlikely, and the README states the limit."
+      }
+    ],
+    "future": [
+      "A --fork flag for continuing a discussion in a new pane, once forking an open session has been tested"
+    ],
+    "full": [],
+    "stretch": []
+  },
+  "decisions": [
+    {
+      "decision": "The launching session's model writes the prompt (`<`) or a brief (--handoff)",
+      "rejected": "Passing only the typed words, or typed words plus a short context note",
+      "reason": "Typed words alone leave references unresolved; the user preferred a generated prompt, and a separate brief when more context is needed."
+    },
+    {
+      "decision": "`<` opens a request that runs to the end of the line",
+      "rejected": "`<...>` pairs, a --prompt flag, the word `claude`, `^ text`, or a separate /ask command",
+      "reason": "The user's choice; it needs no closing mark and leaves `claude ...` as the word-for-word form."
+    },
+    {
+      "decision": "Start the pane right away and show the text in the reply",
+      "rejected": "Confirm first, or an opt-in --review flag",
+      "reason": "Every launch would take a second step; a wrong prompt can be interrupted in the pane."
+    },
+    {
+      "decision": "Briefs go in an ignored folder inside the repo",
+      "rejected": "The plugin's data folder under ~/.claude, or the system temp directory",
+      "reason": "The user wants briefs near the work, and the new session can read them without extra directory access."
+    },
+    {
+      "decision": "Keep Haiku at low effort for the command",
+      "rejected": "Using the session's own model",
+      "reason": "In one test on a ~59k-token conversation both resolved every reference; Haiku's turn cost about $0.010 against $0.023. Its padding is handled by the instructions."
+    },
+    {
+      "decision": "Carry arguments through a quoted heredoc",
+      "rejected": "Keeping $ARGUMENTS on the shell line",
+      "reason": "Measured: apostrophes and inner `>` fail on the shell line and arrive intact through the heredoc."
+    },
+    {
+      "decision": "Generated text returns to bin/pane on stdin in one model-made Bash call",
+      "rejected": "The Write tool, or leaving the channel unstated (pre-critic plan)",
+      "reason": "Tested under default permissions with user settings excluded: the multi-line call ran with no denial, and a control without the allowed-tools rule was blocked."
+    },
+    {
+      "decision": "Test the raw intake directly and run the old tests unmodified against the new scripts",
+      "rejected": "Comparing old PASS ids only (pre-critic plan)",
+      "reason": "Success-criteria critic: existing cases pass ready-split arguments, so all could pass while `vi ~/file` was broken."
+    },
+    {
+      "decision": "Ordinary payloads expand in the user's $SHELL",
+      "rejected": "Saying only 'a shell' (pre-critic plan)",
+      "reason": "Hidden-dependency critic: today's expansion happens in zsh, and bash treats unmatched globs differently."
+    }
+  ],
+  "execution": {
+    "strategy": "Sequential",
+    "phases": [
+      {
+        "title": "Prompt and handoff launches",
+        "risk": "medium",
+        "blocking": true,
+        "specPath": "docs/ideation/pane-prompts/spec.md",
+        "notes": "Raw intake, the three forms, briefs, window delegation, tests and docs, in one PR."
+      }
+    ]
+  },
+  "approvalMode": "express",
+  "branch": "ideation/pane-prompts"
+}

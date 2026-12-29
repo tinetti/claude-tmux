@@ -22,6 +22,8 @@ Requirements: tmux, and bash 3.2 or later (the stock macOS `/bin/bash` is fine).
 | `/pane --low` | A right-hand split running `claude --effort low` |
 | `/pane vi ~/Desktop/f.txt` | A right-hand split running `vi` on that file |
 | `/pane ^` | A right-hand split running the command Claude just suggested |
+| `/pane --below --focus < create a new worktree for phase 2 and then run /execute-spec for it` | A split below running claude, with a prompt that names the actual spec and branch |
+| `/pane --handoff run phase 2` | A right-hand split running claude with `run phase 2` and a brief written from this conversation |
 | `/window --new reviews --opus /mr:review 9` | A new window named `reviews` running `claude --model opus "/mr:review 9"` |
 
 Focus stays in your current pane unless you pass `--focus`. Only you can run these commands: Claude cannot invoke them itself, because they can start any program.
@@ -31,7 +33,8 @@ Focus stays in your current pane unless you pass `--focus`. Only you can run the
 ```
 /pane [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable]
         [--above|--below|--left|--right | --window [--name <n>]] [--focus] [--here] [--dry-run]
-        [^ | --sh '<command>' | claude [prompt ...] | [--] [payload ...]]
+        [< request | --handoff <text> | --handoff < request | ^ |
+         --sh '<command>' | claude [prompt ...] | [--] [payload ...]]
 ```
 
 Options come first. The first word that is not an option starts the payload, and everything after it, including words that look like flags, belongs to the payload. The payload decides the mode:
@@ -55,6 +58,24 @@ Options come first. The first word that is not an option starts the payload, and
 | `--` | Force shell mode, for example `/pane -- /usr/bin/top`. |
 | `--sh '<command>'` | Run one quoted shell command line, so pipes and `&&` work, then leave a shell open in the pane. |
 | `--dry-run` | Print the tmux command instead of running it. |
+
+### `<` and `--handoff`: hand work to a new claude
+
+A new `claude` cannot see your conversation, so "phase 2" or "it" means nothing to it. These forms have Claude fill that in:
+
+| Form | Prompt the new claude gets | Brief |
+| --- | --- | --- |
+| `/pane < request` | Written by Claude from your request | None |
+| `/pane --handoff text` | Your text word for word, plus the brief's path | Written by Claude |
+| `/pane --handoff < request` | Written by Claude, plus the brief's path | Written by Claude |
+
+Options go before the `<`; everything after it is the request. The `<` or `--handoff` has to come straight after the options: in `/window --new my win < request`, `win` starts an ordinary command, so your shell runs the rest of the line. Quote names with spaces: `--new 'my win'`. The text may contain quotes, apostrophes, `$(...)`, `>` and newlines, and none of it is run by a shell. To send a prompt with nothing added, use `/pane claude <prompt>`.
+
+The pane starts right away and the reply shows the prompt, so check it and interrupt the pane if it is wrong. If Claude cannot tell what you are referring to, it opens nothing and asks.
+
+Briefs are saved in `.handoffs/` in the directory the pane starts in. The folder contains its own `.gitignore`, so it never shows up in `git status`. Nothing deletes old briefs; remove them whenever you like. A brief stays behind, holding just your text, if no pane was opened.
+
+A prompt can be at most 12000 bytes, because tmux limits command length. `--handoff` cannot be combined with `^`, `--` or `--sh`. The same forms work after `/window --new [name]`.
 
 ### `^`: run what Claude just suggested
 
@@ -88,7 +109,11 @@ Both accept `--dry-run` as the first word.
 
 ## Quoting caveat
 
-Claude Code pastes your arguments into a shell command line, so that shell splits them on spaces and expands `~`, globs and `$(...)`. That is why `vi ~/Desktop/f.txt` works. It also means a prompt containing `'`, `"`, `;`, `*` or `$(` can be split or expanded before pane sees it. Keep prompts to plain words, or escape such characters yourself.
+Except after `<` and `--handoff`, your shell (`$SHELL`) splits the arguments on spaces and expands `~`, globs and `$(...)`. That is why `vi ~/Desktop/f.txt` works. It also means a prompt containing `'`, `"`, `;`, `*` or `$(` can be split or expanded before pane sees it. Keep such prompts to plain words, escape the characters yourself, or use `<` or `--handoff`. Shell variables you have not exported, and aliases, are not visible.
+
+Triple backticks do not work in any form: Claude Code cuts the text off there, so pane stops with an error.
+
+In any form, a line consisting of exactly `CLAUDE_TMUX_ARGS_END_7f3a9c` would end the text early and run the rest as shell commands.
 
 ## Outside tmux
 
@@ -101,6 +126,7 @@ just test-dry-run      # argv and exit-code cases, under the shebang bash and /b
 just test-integration  # real panes on a throwaway tmux server (tmux -L), never your own
 just lint              # shellcheck bin/*  (brew install shellcheck)
 just test              # all three
+just test-live         # the `<` and --handoff forms with real claude; needs a login, costs a few cents
 claude plugin validate .
 ```
 

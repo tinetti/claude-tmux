@@ -2,12 +2,50 @@
 # window: rename the window holding $TMUX_PANE, or open a new window via `pane --window`.
 set -euo pipefail
 
-usage='usage: window [--dry-run] --rename <name> | [--dry-run] --new [name] [pane flags] [claude [prompt] | [--] [/command args | shell command]]'
+usage='usage: window [--dry-run] --rename <name> | [--dry-run] --new [name] [pane flags] [< request | --handoff <text> | --handoff < request | claude [prompt] | [--] [/command args | shell command]]'
 
 die() {
     printf 'window: error: %s\n%s\n' "$1" "$usage"
     exit 2
 }
+
+# --raw: the arguments are unexpanded text on stdin. --new becomes `--window [--name <name>]` in
+# front of the remaining text, which only pane parses; the rest goes through the user's shell.
+if [ "${1:-}" = --raw ]; then
+    raw=$(cat)
+    marker=$'\n'CLAUDE_TMUX_ARGS_COMPLETE # see pane; it reports a missing marker
+    case "$raw" in
+        *"$marker") raw=${raw%"$marker"} ;;
+        *) exec "$(dirname "$0")/pane" --raw <<<"$raw" ;;
+    esac
+    ltrim() { printf '%s' "${1#"${1%%[![:space:]]*}"}"; }
+    rest=$(ltrim "$raw") options=--window
+    if [ "${rest%%[[:space:]]*}" = --dry-run ]; then
+        rest=$(ltrim "${rest#--dry-run}")
+        options='--window --dry-run'
+    fi
+    if [ "${rest%%[[:space:]]*}" = --new ]; then
+        rest=$(ltrim "${rest#--new}")
+        case "$rest" in
+            '' | /* | -* | '<'* | claude | claude[[:space:]]*) ;;
+            *) options+=' --name' ;;
+        esac
+        exec "$(dirname "$0")/pane" --raw <<<"$options $rest$marker"
+    fi
+    # Only --rename takes shell words; anything else is a mistake, and may hold prompt text.
+    word=${rest%%[[:space:]]*}
+    case "$word" in
+        --rename) ;;
+        '') die "no action given" ;;
+        *) die "unknown flag $word" ;;
+    esac
+    self=$(printf '%q %q' "$BASH" "$0")
+    # zsh -f skips .zshenv, as in pane.
+    case "${SHELL:=/bin/sh}" in
+        */zsh) exec "$SHELL" -f -c "$self $raw" ;;
+        *) exec "$SHELL" -c "$self $raw" ;;
+    esac
+fi
 
 dry=0
 if [ "${1:-}" = --dry-run ]; then

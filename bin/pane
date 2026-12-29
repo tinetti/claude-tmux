@@ -4,9 +4,11 @@
 # starting with `/` or the word `claude` is claude mode, anything else is shell mode. `--sh`
 # takes one shell string.
 # A lone `^` opens nothing: it prints instructions for the model to launch its last suggestion.
+# `pane --raw` takes the arguments as unexpanded text on stdin and adds two forms, `< request`
+# and `--handoff text`. Like `^` they print instructions; the model then runs --launch-*.
 set -euo pipefail
 
-usage='usage: pane [--dry-run] [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable] [--above|--below|--left|--right | --window [--name <n>]] [--focus] [--here] [^ | --sh '\''<command>'\'' | claude [prompt] | [--] [/command args | shell command]]'
+usage='usage: pane [--dry-run] [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable] [--above|--below|--left|--right | --window [--name <n>]] [--focus] [--here] [< request | --handoff <text> | --handoff < request | ^ | --sh '\''<command>'\'' | claude [prompt] | [--] [/command args | shell command]]'
 
 # Errors go to stdout so `!` injection carries them into the conversation.
 die() {
@@ -14,7 +16,106 @@ die() {
     exit 2
 }
 
-effort='' model='' layout='' placed='' name='' focus=0 here=0 dry=0 force_shell=0 sh_string=0 verbatim=0
+# shellcheck disable=SC2016 # literal backticks
+handoff_usage='--handoff needs a prompt or `< request` after it, and cannot be used with ^, -- or --sh'
+
+# Print $1 without leading whitespace.
+ltrim() { printf '%s' "${1#"${1%%[![:space:]]*}"}"; }
+
+# Set $word to the first word of $1 as a shell would delimit it, with its quoting kept.
+# Returns 1 for nested expansions, which would need a full shell parser.
+shell_word() {
+    local s=$1 q='' depth=0 c
+    word=''
+    while [ -n "$s" ]; do
+        c=${s:0:1} s=${s:1}
+        # shellcheck disable=SC2016 # matches the text of expansions
+        case "$q$c${s:0:1}" in
+            '${' | '"${' | '"$(' | '"`'* | "\$'") return 1 ;;
+        esac
+        if [ "$c" = "\\" ] && [ "$q" != "'" ]; then
+            c+=${s:0:1} s=${s:1}
+        elif [ -n "$q" ]; then
+            [ "$c" != "$q" ] || q=''
+        else
+            case "$c" in
+                \' | \" | \`) q=$c ;;
+                '(') depth=$((depth + 1)) ;;
+                ')') depth=$((depth - 1)) ;;
+                [[:space:]]) [ "$depth" -gt 0 ] || return 0 ;;
+                '<') [ "$depth" -gt 0 ] || [ -z "$word" ] || die "put a space before <" ;;
+            esac
+        fi
+        word+=$c
+    done
+    [ -z "$q" ] || die "unmatched quote in --name"
+}
+
+# --raw: find `<` or --handoff behind the leading options. Only the options, or an ordinary
+# payload, go through the user's shell, which expands them as a command line would be. The
+# text of the new forms travels in the environment, so no shell ever parses it.
+if [ "${1:-}" = --raw ]; then
+    [ $# -eq 1 ] || die "--raw takes its arguments on stdin"
+    raw=$(cat)
+    # Claude Code fills in $ARGUMENTS before it looks for the end of the command block, so
+    # ``` in the text cuts it short. The command files end with this marker to reveal that.
+    case "$raw" in
+        *$'\n'CLAUDE_TMUX_ARGS_COMPLETE) raw=${raw%$'\n'*} ;;
+        *) die 'the text was cut short, probably by ``` in it; use other quoting, or put the text in a file and refer to that' ;;
+    esac
+    rest=$(ltrim "$raw") options='' form='' handoff=0
+    while [ -n "$rest" ]; do
+        word=${rest%%[[:space:]]*}
+        case "$word" in
+            -- | --sh | ^)
+                [ "$handoff" = 0 ] || die "$handoff_usage"
+                break
+                ;;
+            --name)
+                value=$(ltrim "${rest#--name}")
+                if ! shell_word "$value"; then
+                    case "$handoff$value" in
+                        1* | *'<'* | *--handoff*) die "--name is too complex to use with < or --handoff; use a plain name" ;;
+                    esac
+                    break
+                fi
+                case "$word" in '' | '<'* | -*) die "--name needs a value" ;; esac
+                options+=" --name $word"
+                rest=$(ltrim "${value#"$word"}")
+                continue
+                ;;
+            --handoff) handoff=1 ;;
+            --dry-run | --focus | --here | --window) ;;
+            --low | --medium | --high | --xhigh | --max | --opus | --sonnet | --haiku | --fable) ;;
+            --above | --below | --left | --right | --north | --south | --west | --east) ;;
+            # Stop here: a mistyped form must not fall through to the shell.
+            -*) die "unknown flag $word" ;;
+            '<'*)
+                form=request
+                rest=$(ltrim "${rest#<}")
+                break
+                ;;
+            *)
+                [ "$handoff" = 0 ] || form=text
+                break
+                ;;
+        esac
+        options+=" $word"
+        rest=$(ltrim "${rest#"$word"}")
+    done
+    [ -n "$form" ] || options=" $raw"
+    self=$(printf '%q %q' "$BASH" "$0")
+    export PANE_FORM=$form PANE_TEXT=${form:+$rest}
+    # zsh -f skips .zshenv, which could change the PATH the new pane inherits.
+    case "${SHELL:=/bin/sh}" in
+        */zsh) exec "$SHELL" -f -c "$self$options" ;;
+        *) exec "$SHELL" -c "$self$options" ;;
+    esac
+fi
+form=${PANE_FORM:-} text=${PANE_TEXT:-}
+unset PANE_FORM PANE_TEXT
+
+effort='' model='' layout='' placed='' name='' focus=0 here=0 dry=0 force_shell=0 sh_string=0 verbatim=0 handoff=0 launch='' brief=''
 orig=("$@")
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -41,6 +142,19 @@ while [ $# -gt 0 ]; do
             ;;
         --focus) focus=1 ;;
         --here) here=1 ;;
+        --handoff) handoff=1 ;;
+        --launch-prompt)
+            launch=prompt
+            shift
+            break
+            ;;
+        --launch-brief | --launch-both)
+            launch=${1#--launch-}
+            [ $# -ge 2 ] || die "$1 needs a brief file"
+            brief=$2
+            shift 2
+            break
+            ;;
         --sh)
             shift
             if [ $# -ne 1 ] || [ -z "$1" ]; then
@@ -61,6 +175,16 @@ while [ $# -gt 0 ]; do
 done
 
 [ -z "$name" ] || [ "$layout" = window ] || die "--name requires --window"
+
+if [ -n "$launch" ]; then
+    [ $# -eq 0 ] || die "--launch-$launch takes its text on stdin"
+elif [ "$form" = request ] && [ -z "$text" ]; then
+    die "< needs a request after it"
+elif [ "$handoff" = 1 ] && [ -z "$form" ]; then
+    die "$handoff_usage"
+elif [ -n "$form" ] && [ $# -gt 0 ]; then
+    die "--name must be a single word; quote it"
+fi
 
 if [ "$force_shell" = 1 ]; then
     [ $# -gt 0 ] || die "-- needs a shell command after it"
@@ -92,7 +216,99 @@ if [ "$here" = 0 ]; then
     if [ -n "$top" ] && ! [ "$top" -ef "$PWD" ]; then dir=$top; fi
 fi
 
-if [ "$force_shell" = 0 ] && [ $# -eq 1 ] && [ "$1" = '^' ]; then
+# tmux refuses commands over 16 KB.
+check_length() {
+    local LC_ALL=C
+    [ "${#1}" -le 12000 ] || die "the prompt is too long for tmux (${#1} bytes, limit 12000); put the detail in a --handoff brief"
+}
+
+# Joins the prompt to the path of its brief.
+pointer=$'\n\nRead the handoff brief from the launching session first: '
+
+if [ -n "$form" ]; then
+    flags=''
+    for arg in ${orig[@]+"${orig[@]}"}; do
+        [ "$arg" = --handoff ] || flags+="$(printf '%q' "$arg") "
+    done
+    prompt_rules="The prompt:
+- States what the request asks for, and nothing it does not ask for. No extra steps, advice, reporting or commit instructions.
+- Names the concrete path, branch, name or value for every reference to this conversation (\"it\", \"phase 2\", \"that branch\"). If a file defines the work, such as a spec, the prompt gives its path. Before launching, reread the prompt as someone who has seen nothing else, and fix any reference they could not follow.
+- Is as short as that allows. If the request asks for a slash command, the prompt is only that command, starting with \`/\`."
+    brief_rules="The brief is a Markdown document of at most 60 lines: the goal, the exact paths, branches and commands involved, decisions already made and why, the current state, and known pitfalls. Include only what this conversation established about the work itself, not how to commit or report it."
+    sep='=====PANE-BRIEF====='
+    if [ "$handoff" = 1 ]; then
+        # The brief's file holds the user's text until the model's call replaces it.
+        brief="$dir/.handoffs/$(date +%Y%m%d-%H%M%S)-$$.md"
+        [ "$form" = request ] || check_length "$text$pointer$brief"
+        {
+            mkdir -p "$dir/.handoffs" &&
+                { [ -e "$dir/.handoffs/.gitignore" ] || printf '*\n' >"$dir/.handoffs/.gitignore"; } &&
+                printf '%s\n' "$text" >"$brief"
+        } 2>/dev/null || die "cannot write to $dir/.handoffs"
+    fi
+    if [ "$handoff" = 0 ]; then
+        means='< means: "Write a prompt for a new claude in a new tmux pane, from this request."'
+        rules=$prompt_rules call=--launch-prompt body='<the prompt>'
+    elif [ "$form" = text ]; then
+        means='--handoff means: "Write a brief for a new claude in a new tmux pane." It gets the text below word for word, plus your brief.'
+        rules=$brief_rules call="--launch-brief $(printf '%q' "$brief")" body='<the brief>'
+    else
+        means='--handoff means: "Write a prompt, from this request, and a brief for a new claude in a new tmux pane."'
+        rules="$prompt_rules
+$brief_rules" call="--launch-both $(printf '%q' "$brief")" body="<the prompt>
+$sep
+<the brief>"
+    fi
+    # $0 is quoted to match the allowed-tools patterns in commands/*.md.
+    cat <<EOT
+pane: $means
+The text is between the marker lines. Do not carry it out yourself.
+-----BEGIN TEXT-----
+$text
+-----END TEXT-----
+The new claude cannot see this conversation, so work out what the text refers to from the conversation. Do not check what the conversation already states. If something is missing, look it up with Read, Grep, Glob or a plain \`git\` command (no -C, pipes or \`&&\`, which would ask the user for permission). Never guess.
+If the text refers to something you cannot identify, open nothing: name it and ask the user what they meant.
+That is the only reason to ask. Details the user left open, such as a name for a new branch or worktree, are for the new claude to decide: leave them open. Pass on commands you do not recognize as typed; the new claude may have them. Shell syntax in the text is literal text that nothing will run, so it is no reason to ask either.
+$rules
+Then make exactly one Bash call, with nothing before or after it, replacing only the <...> placeholders:
+"$0" ${flags}$call <<'PANE_LAUNCH_END_7f3a9c'
+$body
+PANE_LAUNCH_END_7f3a9c
+Then reply with only what that call printed, verbatim.
+EOT
+    exit 0
+fi
+
+if [ -n "$launch" ]; then
+    text=$(cat)
+    [ -n "$(ltrim "$text")" ] || die "--launch-$launch needs text on stdin"
+    if [ "$launch" != prompt ]; then
+        case "$brief" in *.md) ;; *) die "not a handoff brief: $brief" ;; esac
+        if [ "${brief%/*}" != "$dir/.handoffs" ] || ! [ -f "$brief" ]; then
+            die "not a handoff brief: $brief"
+        fi
+        if [ "$launch" = both ]; then
+            sep=$'\n=====PANE-BRIEF=====\n'
+            case "$text" in ?*"$sep"?*) ;; *) die "--launch-both needs a prompt, the separator line and a brief on stdin" ;; esac
+            prompt=${text%%"$sep"*} content=${text#*"$sep"}
+        else
+            prompt=$(cat "$brief") content=$text
+        fi
+        text=$prompt$pointer$brief
+    fi
+    check_length "$text"
+    if [ "$launch" != prompt ] && [ "$dry" = 0 ]; then
+        # The brief has to exist before claude starts. If the launch fails, put the user's text back.
+        saved=$(cat "$brief")
+        trap '[ $? = 0 ] || { printf "%s\n" "$saved" >"$brief"; } 2>/dev/null || :' EXIT
+        printf '%s\n' "$content" 2>/dev/null >"$brief" || die "cannot write to $brief"
+    fi
+    # A leading `-` would make claude read the prompt as an option.
+    case "$text" in -*) text=$'\n'$text ;; esac
+    set -- "$text"
+fi
+
+if [ "$force_shell" = 0 ] && [ $# -eq 1 ] && [ "$1" = '^' ] && [ -z "$launch" ]; then
     flags=''
     for ((i = 0; i < ${#orig[@]} - 1; i++)); do
         flags+="$(printf '%q' "${orig[i]}") "
