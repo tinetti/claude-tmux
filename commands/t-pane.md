@@ -1,6 +1,6 @@
 ---
 description: Open a tmux pane running claude (prompt/effort/model) or any shell command; ^ runs the command Claude just suggested
-argument-hint: "[--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable] [--below|--window [--name N]] [--focus] [^ | --sh '<command>' | [--] [/command args | shell command]]"
+argument-hint: "[--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable] [--below|--window [--name N]] [--focus] [--here] [^ | --sh '<command>' | [--] [/command args | shell command]]"
 allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/t-pane" *)
 disable-model-invocation: true
 model: haiku

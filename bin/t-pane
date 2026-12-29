@@ -5,7 +5,7 @@
 # A lone `^` opens nothing: it prints instructions for the model to launch its last suggestion.
 set -euo pipefail
 
-usage='usage: t-pane [--dry-run] [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable] [--below | --window [--name <n>]] [--focus] [^ | --sh '\''<command>'\'' | [--] [/command args | shell command]]'
+usage='usage: t-pane [--dry-run] [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable] [--below | --window [--name <n>]] [--focus] [--here] [^ | --sh '\''<command>'\'' | [--] [/command args | shell command]]'
 
 # Errors go to stdout so `!` injection carries them into the conversation.
 die() {
@@ -13,7 +13,7 @@ die() {
     exit 2
 }
 
-effort='' model='' layout=split name='' focus=0 dry=0 force_shell=0 sh_string=0
+effort='' model='' layout=split name='' focus=0 here=0 dry=0 force_shell=0 sh_string=0
 orig=("$@")
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -33,6 +33,7 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --focus) focus=1 ;;
+        --here) here=1 ;;
         --sh)
             shift
             if [ $# -ne 1 ] || [ -z "$1" ]; then
@@ -71,11 +72,25 @@ fi
 
 [ -n "${TMUX_PANE:-}" ] || die "not inside tmux"
 
+# Start at the root of the git checkout holding $PWD (in a worktree, that worktree's root).
+# git prints the physical path, so keep $PWD's own spelling when it already is the root.
+dir=$PWD
+if [ "$here" = 0 ]; then
+    top=$(git rev-parse --show-toplevel 2>/dev/null) || top=''
+    if [ -n "$top" ] && ! [ "$top" -ef "$PWD" ]; then dir=$top; fi
+fi
+
 if [ "$force_shell" = 0 ] && [ $# -eq 1 ] && [ "$1" = '^' ]; then
     flags=''
     for ((i = 0; i < ${#orig[@]} - 1; i++)); do
         flags+="$(printf '%q' "${orig[i]}") "
     done
+    here_note=''
+    if [ "$dir" != "$PWD" ]; then
+        here_note="
+The pane will start in the project root, $dir, but you are in $PWD.
+If the command depends on being run from $PWD (a relative path, or a tool that acts on the current directory), add --here right before --sh or the '/command'."
+    fi
     # $0 is quoted to match the allowed-tools pattern in commands/t-pane.md.
     cat <<EOT
 t-pane: ^ means: "Yes, run that, as described, in a new tmux pane."
@@ -87,7 +102,7 @@ Otherwise make exactly one Bash call, copying the command exactly and changing n
   Pass an effort or model flag only if the suggestion named one.
 - Anything else:
   "$0" ${flags}--sh '<command>'
-Put the command in single quotes, writing each ' inside it as '\\''.
+Put the command in single quotes, writing each ' inside it as '\\''.${here_note}
 Then reply with only the line(s) that call printed, verbatim.
 EOT
     exit 0
@@ -111,7 +126,7 @@ fi
 [ "$focus" = 1 ] || argv+=(-d)
 # tmux expands formats in -c and -n; #{l:##} is a literal `#`.
 hash='#{l:##}'
-argv+=(-c "${PWD//'#'/$hash}")
+argv+=(-c "${dir//'#'/$hash}")
 [ -z "$name" ] || argv+=(-n "${name//'#'/$hash}")
 argv+=(--)
 

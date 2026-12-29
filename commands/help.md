@@ -20,6 +20,7 @@ Options come before the payload:
 - Effort (claude only): `--low` `--medium` `--high` `--xhigh` `--max`
 - Model (claude only): `--opus` `--sonnet` `--haiku` `--fable`
 - Placement: `--below`, or `--window [--name <n>]`; add `--focus` to move there
+- Directory: panes start in the project root; `--here` starts in Claude's current directory
 - `--`: treat the payload as a program, even if it starts with `/`
 - `--dry-run`: print the tmux command instead of running it
 
