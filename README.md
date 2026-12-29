@@ -18,9 +18,10 @@ Requirements: tmux, and bash 3.2 or later (the stock macOS `/bin/bash` is fine).
 | You type | What opens |
 | --- | --- |
 | `/pane /mr:review 123 xhigh` | A right-hand split running `claude "/mr:review 123 xhigh"` |
-| `/pane claude fix the failing test` | A right-hand split running `claude "fix the failing test"` |
+| `/pane fix the failing test` | A right-hand split running `claude "fix the failing test"` |
 | `/pane --low` | A right-hand split running `claude --effort low` |
-| `/pane vi ~/Desktop/f.txt` | A right-hand split running `vi` on that file |
+| `/pane --sh vi ~/Desktop/f.txt` | A right-hand split running `vi` on that file, then a shell |
+| `/pane --sh just test \| tail` | A right-hand split running that shell command line, then a shell |
 | `/pane ^` | A right-hand split running the command Claude just suggested |
 | `/pane --below --focus < create a new worktree for phase 2 and then run /execute-spec for it` | A split below running claude, with a prompt that names the actual spec and branch |
 | `/pane --below < /ideation:get-goal-prompt` | A split below running claude, with the `/goal` that command produced as its prompt |
@@ -33,21 +34,21 @@ Focus stays in your current pane unless you pass `--focus`. Only you can run the
 
 ```
 /pane [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable]
-        [--above|--below|--left|--right | --window [--name <n>]] [--focus] [--here] [--dry-run]
-        [< request | --handoff <text> | --handoff < request | ^ |
-         --sh ['<command>'] | claude [prompt ...] | [--] [payload ...]]
+        [--above|--below|--left|--right | --window [--name <n>]] [--focus] [--here | --worktree] [--dry-run]
+        [prompt | /command args | < request | --handoff <text> | --handoff < request | ^ |
+         --sh [command line] | -- program [args]]
 ```
 
-Options come first. The first word that is not an option starts the payload, and everything after it, including words that look like flags, belongs to the payload. The payload decides the mode:
+Options come first. The first word that is not an option starts the payload, and everything after it, including words that look like flags, belongs to the payload. The payload is one of:
 
-- **claude mode**: there is no payload, or its first word starts with `/` or is `claude`. A new `claude` starts, and the payload words (without the leading `claude`) are joined into its prompt, so the prompt needs no quotes. A prompt that is not a slash command needs the `claude` in front.
-  If the word after `claude` starts with `-`, the rest is passed to `claude` as separate arguments: `/pane claude --resume`. To run a `claude` subcommand, use `--`: `/pane -- claude mcp list`.
-- **shell mode**: anything else, or anything after `--`. The payload words run as a command, exactly as received and without a shell. If the first word is not a program, nothing opens and you get an error. A prompt whose first word happens to be a program, such as `find the bug`, does run that program, so put `claude` in front of prompts.
+- **A prompt** is the default: a new `claude` starts with your text, word for word, as its prompt. No payload starts `claude` without one. Your shell does not see the text, so apostrophes, `*`, `>` and `$(...)` need no quoting. A leading `claude` is dropped, so `/pane claude fix it` is the same as `/pane fix it`. If the word after `claude` starts with `-`, the rest is passed to `claude` as separate arguments: `/pane claude --resume`.
+- **`--sh`** runs the rest of the line as a shell command line in the new pane, pipes and `&&` included, then leaves a shell open. With nothing after it, it opens just a shell.
+- **`--`** runs a program with its arguments and no shell, and the pane closes when it exits: `/pane -- claude mcp list`. If the program does not exist, nothing opens and you get an error.
 
 | Flag | Effect |
 | --- | --- |
-| `--low` `--medium` `--high` `--xhigh` `--max` | `claude --effort <level>`. claude mode only. |
-| `--opus` `--sonnet` `--haiku` `--fable` | `claude --model <name>`. claude mode only. |
+| `--low` `--medium` `--high` `--xhigh` `--max` | `claude --effort <level>`. Not with `--` or `--sh`. |
+| `--opus` `--sonnet` `--haiku` `--fable` | `claude --model <name>`. Not with `--` or `--sh`. |
 | `--right`, `--east` | Split to the right of the current pane. This is the default. |
 | `--left`, `--west` | Split to the left of the current pane. |
 | `--above`, `--north` | Split above the current pane. |
@@ -56,8 +57,9 @@ Options come first. The first word that is not an option starts the payload, and
 | `--name <n>` | Name the new window. Needs `--window`. |
 | `--focus` | Move focus to the new pane or window. |
 | `--here` | Start in Claude's current directory instead of the project root. |
-| `--` | Force shell mode, for example `/pane -- /usr/bin/top`. |
-| `--sh '<command>'` | Run one quoted shell command line, so pipes and `&&` work, then leave a shell open in the pane. |
+| `--worktree` | Start at the root of the current worktree instead of the main checkout. |
+| `--` | Run a program, even if it starts with `/` or is `claude`: `/pane -- /usr/bin/top`. |
+| `--sh <command>` | Run a shell command line, then leave a shell open in the pane. |
 | `--sh` | With nothing after it, open just a shell. |
 | `--dry-run` | Print the tmux command instead of running it. |
 
@@ -72,7 +74,7 @@ A new `claude` cannot see your conversation, so "phase 2" or "it" means nothing 
 | `/pane --handoff text` | Your text word for word, plus the brief's path | Written by Claude |
 | `/pane --handoff < request` | Written by Claude, plus the brief's path | Written by Claude |
 
-Options go before the `<`; everything after it is the request. The `<` or `--handoff` has to come straight after the options: in `/window --new my win < request`, `win` starts an ordinary command, so your shell runs the rest of the line. Quote names with spaces: `--new 'my win'`. The text may contain quotes, apostrophes, `$(...)`, `>` and newlines, and none of it is run by a shell. To send a prompt with nothing added, use `/pane claude <prompt>`.
+Options go before the `<`; everything after it is the request. The `<` or `--handoff` has to come straight after the options: in `/window --new my win < request`, `my` is the name and `win < request` is an ordinary prompt. Quote names with spaces: `--new 'my win'`. The text may contain quotes, apostrophes, `$(...)`, `>` and newlines, and none of it is run by a shell. To send a prompt with nothing added, use `/pane <prompt>`.
 
 The pane starts right away and the reply shows the prompt, so check it and interrupt the pane if it is wrong. If Claude cannot tell what you are referring to, it opens nothing and asks.
 
@@ -100,13 +102,15 @@ The command's model (haiku at low effort) picks the command and there is no seco
 
 The new pane always opens next to the pane Claude is running in (`$TMUX_PANE`), even if you switch panes while the command runs.
 
-It starts in the project root: the top of the git checkout that holds Claude's working directory. In a worktree that is the worktree's root, not the main checkout. Outside a git repository it starts in Claude's working directory. Relative paths in a payload therefore resolve from the root; pass `--here` to start in Claude's working directory instead.
+It starts in the project root: the top of the repository's main checkout, even when Claude is working in a worktree. Pass `--worktree` to start at the current worktree's root, or `--here` to start in Claude's working directory. Outside a git repository, and in a worktree of a bare repository, there is no main checkout, so it starts in Claude's working directory or at the worktree's root.
+
+Relative paths in a payload resolve from where the pane starts. A file that exists only in your worktree therefore needs `--worktree`, for `< /command` and `--handoff` too.
 
 The child `claude` runs without `CLAUDECODE` set, so it is not treated as a nested session. It does not inherit the parent's model, effort or permission mode; pass flags for those.
 
-When a child `claude` exits, its pane or window stays open as a dead pane (tmux's `remain-on-exit`), so you can read its last output. Close it with `prefix x`. Shell-mode panes close when their command exits, as usual, except with `--sh`.
+When a child `claude` exits, its pane or window stays open as a dead pane (tmux's `remain-on-exit`), so you can read its last output. Close it with `prefix x`. A pane opened with `--` closes when its program exits; one opened with `--sh` leaves a shell open.
 
-Two different placements together, such as `--below` and `--window`, are an error, as are effort or model flags with a shell payload.
+Two different placements together, such as `--below` and `--window`, are an error, as are `--here` with `--worktree`, and effort or model flags with `--` or `--sh`.
 
 ## /window
 
@@ -116,13 +120,15 @@ Two different placements together, such as `--below` and `--window`, are an erro
 ```
 
 - `--rename <name>` renames the window that holds Claude's pane.
-- `--new` is `/pane --window`. If the next word does not start with `/` or `-` and is not `claude`, it becomes the window name. A shell payload therefore needs a name or `--` in front of it: `/window --new edit vi f.txt` or `/window --new -- vi f.txt`. Window names cannot start with `-`, and `claude` needs `--name`: `/window --new --name claude`.
+- `--new` is `/pane --window`. If the next word does not start with `/` or `-` and is not `claude`, it becomes the window name. The first word of a plain prompt would therefore become the name, so give a name or put `claude` in front: `/window --new tests fix the failing test` or `/window --new claude fix the failing test`. Window names cannot start with `-`, and `claude` needs `--name`: `/window --new --name claude`.
 
 Both accept `--dry-run` as the first word.
 
 ## Quoting caveat
 
-Except after `<` and `--handoff`, your shell (`$SHELL`) splits the arguments on spaces and expands `~`, globs and `$(...)`. That is why `vi ~/Desktop/f.txt` works. It also means a prompt containing `'`, `"`, `;`, `*` or `$(` can be split or expanded before pane sees it. Keep such prompts to plain words, escape the characters yourself, or use `<` or `--handoff`. Shell variables you have not exported, and aliases, are not visible.
+Prompts, requests and `--sh` command lines are taken as you typed them. If one pair of quotes encloses all of a prompt or `--sh` command, it is removed, so `--sh 'a | b'` and `--sh a | b` are the same.
+
+Your shell (`$SHELL`) still reads the options, everything after `--`, and `claude`'s own options. It splits them on spaces, expands `~`, globs and `$(...)`, and acts on `;`, `|` and `&&`, so quote those there or use `--sh`. Shell variables you have not exported, and aliases, are not visible.
 
 Triple backticks do not work in any form: Claude Code cuts the text off there, so pane stops with an error.
 

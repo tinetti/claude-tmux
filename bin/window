@@ -2,7 +2,7 @@
 # window: rename the window holding $TMUX_PANE, or open a new window via `pane --window`.
 set -euo pipefail
 
-usage='usage: window [--dry-run] --rename <name> | [--dry-run] --new [name] [pane flags] [< request | --handoff <text> | --handoff < request | claude [prompt] | [--] [/command args | shell command]]'
+usage='usage: window [--dry-run] --rename <name> | [--dry-run] --new [name] [pane flags] [< request | --handoff <text> | --handoff < request | --sh [<command>] | -- <program> [args] | [claude] <prompt> | /command args]'
 
 die() {
     printf 'window: error: %s\n%s\n' "$1" "$usage"
