@@ -20,6 +20,8 @@ Reply with only the text below, verbatim. Do not run anything.
 - `/tmux:pane --sh 'just test | tail'`: run a shell command line, then leave a shell open
 - `/tmux:pane --sh`: open just a shell
 
+Plain text runs as a program, so a prompt needs `claude` or `<` in front (`/slash` commands do not).
+
 Options come before the payload:
 
 - Effort (claude only): `--low` `--medium` `--high` `--xhigh` `--max`
