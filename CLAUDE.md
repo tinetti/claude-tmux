@@ -32,12 +32,12 @@ The tests live inside the `justfile` as bash recipes: add a `check <id> <exit> <
 - Scripts must run under macOS `/bin/bash` 3.2; `test-dry-run` runs every case under both that and the shebang bash.
 - Errors go to **stdout** with exit code 2, because `!` injection has to carry them into the conversation.
 - Always target `$TMUX_PANE`, never the active pane: the user may switch panes while the command's model turn runs.
-- Use `$PWD` for the new pane's directory, not `#{pane_current_path}`, which does not follow Claude's worktree switches.
+- New panes start at `git rev-parse --show-toplevel`, run from `$PWD`: the current worktree's root, never the main checkout. `--here`, or being outside git, means `$PWD`. Never use `#{pane_current_path}`, which does not follow Claude's worktree switches.
 - tmux's `new-window` rejects a pane id as `-t`, so `--window` looks up the window id first. Dry-run never calls tmux and prints that lookup as a literal `$(tmux display-message ...)`.
 - In claude mode the pane's own `sh -c` wrapper sets `remain-on-exit` before it execs `claude`. Setting it from outside after creating the pane loses the race when claude exits at once. Shell-mode panes must not get the option.
 - tmux reinterprets its arguments: it expands `#` formats in `-c`, `-n` and `rename-window` names, treats a trailing `;` as a command separator, and passes a lone command argument to a shell. The scripts escape or work around each; dry-run cannot prove this, so cover such changes in `test-integration`.
 - The command files keep `disable-model-invocation: true`: `allowed-tools` pre-approves the scripts, which run any program.
-- The child `claude` runs with `CLAUDECODE` and `CLAUDE_CODE_CHILD_SESSION` unset so it is not treated as nested. It deliberately inherits only the working directory, not the parent's model, effort or permission mode.
+- The child `claude` runs with `CLAUDECODE` and `CLAUDE_CODE_CHILD_SESSION` unset so it is not treated as nested. It deliberately inherits only the project (see the directory rule above), not the parent's model, effort or permission mode.
 
 ## Design history
 

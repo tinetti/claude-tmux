@@ -97,8 +97,28 @@ test-dry-run:
     check window-name-shell 0 "$(qw -d -c "$tmp/w" -n ed -- vi f.txt)" -- "$tp" --dry-run --window --name ed vi f.txt
     check focus 0 "$(join "$(q tmux split-window -t %9 -h -c "$tmp/w" --)" "$(q "${claude[@]}")")" -- "$tp" --dry-run --focus
     check focus-window 0 "$(join "$(qw -c "$tmp/w" --)" "$(q "${claude[@]}")")" -- "$tp" --dry-run --window --focus
+
+    # t-pane: starting directory (git prints the physical root, hence pwd -P)
+    git init -q "$tmp/repo"
+    git -C "$tmp/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
+    git -C "$tmp/repo" worktree add -q "$tmp/repo/.worktrees/wt"
+    mkdir -p "$tmp/repo/a/b" "$tmp/repo/.worktrees/wt/c"
+    repo="$(cd "$tmp/repo" && pwd -P)"
+    cd "$tmp/repo/a/b"
+    check dir-subdir-opens-root 0 "$(q tmux split-window -t %9 -h -d -c "$repo" -- env htop)" -- "$tp" --dry-run htop
+    check dir-window-opens-root 0 "$(qw -d -c "$repo" -- vi f)" -- "$tw" --dry-run --new -- vi f
+    check dir-here 0 "$(q tmux split-window -t %9 -h -d -c "$tmp/repo/a/b" -- env htop)" -- "$tp" --dry-run --here htop
+    check dir-window-here 0 "$(qw -d -c "$tmp/repo/a/b" -- vi f)" -- "$tw" --dry-run --new --here -- vi f
+    has_here() { env "${envargs[@]}" "$tp" "$@" | grep -c -- 'add --here right before' || true; }
+    check_eq dir-caret-subdir "$(has_here ^)" 1
+    check_eq dir-caret-here "$(has_here --here ^)" 0
+    cd "$tmp/repo"
+    check_eq dir-caret-root "$(has_here ^)" 0
+    check dir-at-root 0 "$(q tmux split-window -t %9 -h -d -c "$tmp/repo" -- env htop)" -- "$tp" --dry-run htop
+    cd "$tmp/repo/.worktrees/wt/c"
+    check dir-worktree-root 0 "$(q tmux split-window -t %9 -h -d -c "$repo/.worktrees/wt" -- env htop)" -- "$tp" --dry-run htop
     cd "$tmp/other"
-    check cwd-is-pwd 0 "$(q tmux split-window -t %9 -h -d -c "$tmp/other" -- env htop)" -- "$tp" --dry-run htop
+    check dir-outside-git 0 "$(q tmux split-window -t %9 -h -d -c "$tmp/other" -- env htop)" -- "$tp" --dry-run htop
     cd "$tmp/w"
 
     # t-pane: tmux must not reinterpret a trailing `;` or any `#` format
@@ -181,6 +201,8 @@ test-integration:
         fi
     }
     real_sub="$(cd -P "$tmp/sub" && pwd -P)"
+    git init -q "$tmp/repo#S"
+    mkdir -p "$tmp/repo#S/deep"
 
     (cd "$tmp/sub" && TMUX_PANE=$p0 "$tp" sleep 300) || echo "FAIL: t-pane exited $?"
     sleep 0.5
@@ -254,6 +276,12 @@ test-integration:
     (cd "$tmp/a#Sb" && TMUX_PANE=$p0 "$tp" --window --name 'h#S' sleep 300) >/dev/null
     sleep 0.5
     assert hash-cwd-and-name "$(t list-windows -F '#{window_name} #{b:pane_current_path}' | grep -cxF 'h#S a#Sb')" 1
+
+    (cd "$tmp/repo#S/deep" && TMUX_PANE=$p0 "$tp" --window --name rooted sleep 300) >/dev/null
+    (cd "$tmp/repo#S/deep" && TMUX_PANE=$p0 "$tp" --window --name here --here sleep 300) >/dev/null
+    sleep 0.5
+    assert subdir-opens-at-root "$(t display -p -t rooted '#{b:pane_current_path}')" 'repo#S'
+    assert here-opens-in-subdir "$(t display -p -t here '#{b:pane_current_path}')" deep
 
     for n in 'fix #S bug' '-foo' 'semi;'; do
         TMUX_PANE=$p0 "$tw" --rename "$n" >/dev/null 2>&1 || true

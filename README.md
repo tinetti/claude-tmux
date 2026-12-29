@@ -29,7 +29,7 @@ Focus stays in your current pane unless you pass `--focus`. Only you can run the
 
 ```
 /t-pane [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable]
-        [--below | --window [--name <n>]] [--focus] [--dry-run]
+        [--below | --window [--name <n>]] [--focus] [--here] [--dry-run]
         [^ | --sh '<command>' | [--] [payload ...]]
 ```
 
@@ -47,19 +47,24 @@ Options come first. The first word that is not an option starts the payload, and
 | `--window` | Open a new window right after the current one. |
 | `--name <n>` | Name the new window. Needs `--window`. |
 | `--focus` | Move focus to the new pane or window. |
+| `--here` | Start in Claude's current directory instead of the project root. |
 | `--` | Force shell mode, for example `/t-pane -- /usr/bin/top`. |
 | `--sh '<command>'` | Run one quoted shell command line, so pipes and `&&` work, then leave a shell open in the pane. |
 | `--dry-run` | Print the tmux command instead of running it. |
 
 ### `^`: run what Claude just suggested
 
-`/t-pane ^` means "yes, run that, as described, in a new tmux pane". Claude finds the command it last suggested and launches it: slash commands, with any effort or model it named, start a new `claude`; anything else runs through `--sh`. Options before `^` still apply, as in `/t-pane --below ^`. The reply shows what was launched. If there is no suggestion, or it is unclear which one you mean, nothing opens.
+`/t-pane ^` means "yes, run that, as described, in a new tmux pane". Claude finds the command it last suggested and launches it: slash commands, with any effort or model it named, start a new `claude`; anything else runs through `--sh`. Options before `^` still apply, as in `/t-pane --below ^`. If Claude is in a subdirectory and the command depends on it, Claude adds `--here`. The reply shows what was launched. If there is no suggestion, or it is unclear which one you mean, nothing opens.
 
 The command's model (haiku at low effort) picks the command and there is no second confirmation, so check the reply. `^` works only as the whole payload.
 
 ### Panes
 
-The new pane always opens next to the pane Claude is running in (`$TMUX_PANE`), even if you switch panes while the command runs. It starts in Claude's working directory, which follows worktree switches. The child `claude` runs without `CLAUDECODE` set, so it is not treated as a nested session. It does not inherit the parent's model, effort or permission mode; pass flags for those.
+The new pane always opens next to the pane Claude is running in (`$TMUX_PANE`), even if you switch panes while the command runs.
+
+It starts in the project root: the top of the git checkout that holds Claude's working directory. In a worktree that is the worktree's root, not the main checkout. Outside a git repository it starts in Claude's working directory. Relative paths in a payload therefore resolve from the root; pass `--here` to start in Claude's working directory instead.
+
+The child `claude` runs without `CLAUDECODE` set, so it is not treated as a nested session. It does not inherit the parent's model, effort or permission mode; pass flags for those.
 
 When a child `claude` exits, its pane or window stays open as a dead pane (tmux's `remain-on-exit`), so you can read its last output. Close it with `prefix x`. Shell-mode panes close when their command exits, as usual, except with `--sh`.
 
