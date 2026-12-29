@@ -9,6 +9,9 @@ Reply with only the text below, verbatim. Do not run anything.
 
 **/tmux:pane** `[options] [payload]`: open a pane to the right of this one
 
+- `/tmux:pane < run /execute-spec for phase 2`: Claude writes a prompt from your request, filling in what "phase 2" means, and starts claude with it
+- `/tmux:pane --handoff run phase 2`: start claude with exactly that prompt, plus a brief Claude writes from this conversation
+- `/tmux:pane --handoff < a short prompt to run phase 2`: Claude writes both
 - `/tmux:pane ^`: run the command Claude just suggested
 - `/tmux:pane /mr:review 123`: start claude with that prompt
 - `/tmux:pane claude fix the failing test`: start claude with a prompt that is not a slash command
@@ -29,6 +32,6 @@ Options come before the payload:
 **/tmux:window**: rename this window or open a new one
 
 - `/tmux:window --rename <name>`
-- `/tmux:window --new [name] [pane options] [payload]`
+- `/tmux:window --new [name] [pane options] [payload]`: also takes `<` and `--handoff`
 
 Close a finished claude pane with `prefix x`.

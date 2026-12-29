@@ -11,6 +11,7 @@ just test                 # test-dry-run + test-integration + lint
 just test-dry-run         # exact argv and exit codes via --dry-run; no tmux server needed
 just test-integration     # real panes on a throwaway `tmux -L` server, never the user's own
 just lint                 # shellcheck bin/*
+just test-live            # real claude, costs a few cents; run it when commands/*.md or the printed instructions change
 claude plugin validate .  # manifest and command files; not part of `just test`; its CLAUDE.md warning is expected (this file is for repo development)
 claude --plugin-dir .     # run Claude Code with this working copy loaded
 ```
@@ -21,11 +22,13 @@ The tests live inside the `justfile` as bash recipes: add a `check <id> <exit> <
 
 ## Architecture
 
-`commands/*.md` → `bin/*` → `tmux`. Each slash command runs its script through `!` injection with `$ARGUMENTS`, and a cheap model turn (haiku, low effort) echoes the output. All logic belongs in `bin/`. `commands/help.md` is static text with no script; update it with the README when flags change.
+`commands/*.md` → `bin/*` → `tmux`. Each slash command passes `$ARGUMENTS` to its script's `--raw` mode through `!` injection and a quoted heredoc, and a cheap model turn (haiku, low effort) echoes the output. All logic belongs in `bin/`. `commands/help.md` is static text with no script; update it with the README when flags change.
 
 - `bin/pane` is the only launch path. It parses leading flags, picks claude or shell mode from the payload, builds one `argv` array, then prints it (`--dry-run`) or runs it.
 - `pane ^` opens nothing: the script cannot see the conversation, so it prints instructions and the model calls `pane` again with the suggested command. The printed path stays double-quoted to match `allowed-tools`.
-- `bin/window --new` only turns an optional name into `--name` and execs `pane --window`. Don't give it a payload grammar of its own.
+- `pane --raw` looks for `<` and `--handoff` behind the options. Anything else goes to `$SHELL -c`, which re-enters `pane` with expanded arguments. Text of the new forms must never reach a shell. The `CLAUDE_TMUX_ARGS_COMPLETE` line in the command files lets the scripts notice when a triple backtick has cut the text short.
+- `pane < request` and `--handoff` also open nothing at first: they print instructions, and the model calls `pane --launch-*` with its text on stdin. The brief's file in `.handoffs/` holds the user's text between the two calls.
+- `bin/window --new` only turns an optional name into `--name` and execs `pane --window`. Its `--raw` mode does the same by prepending text. Don't give it a payload grammar of its own.
 
 ## Constraints that are easy to break
 
@@ -41,4 +44,4 @@ The tests live inside the `justfile` as bash recipes: add a `check <id> <exit> <
 
 ## Design history
 
-`docs/ideation/claude-tmux/contract.md` records scope and rejected alternatives. Check it before adding features: listing or killing panes, collecting results from child sessions, and a `UserPromptSubmit` hook were all ruled out. The docs there predate 0.4.0, which renamed `t-pane` and `t-window` to `pane` and `window`.
+`docs/ideation/pane-prompts/contract.md` covers `<` and `--handoff`. `docs/ideation/claude-tmux/contract.md` records the original scope and rejected alternatives. Check it before adding features: listing or killing panes, collecting results from child sessions, and a `UserPromptSubmit` hook were all ruled out. The docs there predate 0.4.0, which renamed `t-pane` and `t-window` to `pane` and `window`.

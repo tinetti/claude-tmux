@@ -184,6 +184,165 @@ test-dry-run:
     check win-err-outside-tmux 2 "window: error: not inside tmux" -- "$tw" --dry-run --rename x
     envargs=(TMUX_PANE=%9)
 
+    # --raw: the command files send their arguments as text on stdin. Ordinary payloads must
+    # expand as they did on the command line, in the user's shell.
+    # feed <script> <text> [args...]: run <script> with <text> on stdin, as check_raw and has need it
+    feed() { local s=$1 text=$2; shift 2; [ "${1:-}" != --raw ] || text+=$'\nCLAUDE_TMUX_ARGS_COMPLETE'; printf '%s\n' "$text" | env "${envargs[@]}" SHELL=/bin/zsh $interp "$s" "$@"; }
+    # check_raw <id> <exit> <stdout, or a substring when exit != 0> <script> <text> [args, default --raw]
+    check_raw() {
+        local id=$1 want_rc=$2 want=$3 script=$4 text=$5 interp got rc ok=1
+        shift 5
+        [ $# -gt 0 ] || set -- --raw
+        for interp in "" /bin/bash; do
+            rc=0
+            got="$(feed "$script" "$text" "$@" 2>/dev/null)" || rc=$?
+            [ "$rc" = "$want_rc" ] || ok=0
+            if [ "$want_rc" = 0 ]; then [ "$got" = "$want" ] || ok=0; else case "$got" in *"$want"*) ;; *) ok=0 ;; esac; fi
+            [ "$ok" = 1 ] || break
+        done
+        check_eq "$id" "$ok${got:+$([ "$ok" = 1 ] || printf ' exit %s: %s' "$rc" "$got")}" 1
+    }
+    # has <id> <script> <text> <substring...>: --raw exits 0 and prints every substring
+    has() {
+        local id=$1 script=$2 text=$3 interp got sub missing=''
+        shift 3
+        for interp in "" /bin/bash; do
+            got="$(feed "$script" "$text" --raw 2>/dev/null)" || missing+="[exit $?]"
+            for sub in "$@"; do case "$got" in *"$sub"*) ;; *) missing+="[$sub]" ;; esac; done
+        done
+        check_eq "$id" "$missing" ""
+    }
+    touch g1.txt g2.txt
+    bare="$(join "$(q "${split[@]}")" "$(q "${claude[@]}")")"
+    check_raw raw-tilde 0 "$(q "${split[@]}" vi "$HOME/f.txt")" "$tp" '--dry-run vi ~/f.txt'
+    check_raw raw-glob 0 "$(q "${split[@]}" vi g1.txt g2.txt)" "$tp" '--dry-run vi g*.txt'
+    check_raw raw-glob-no-match 1 "" "$tp" '--dry-run vi nope*.txt'
+    check_raw raw-single-quotes 0 "$(q "${split[@]}" echo 'a  b')" "$tp" "--dry-run echo 'a  b'"
+    check_raw raw-double-quotes 0 "$(q "${split[@]}" echo "$HOME x")" "$tp" '--dry-run echo "$HOME x"'
+    check_raw raw-sh 0 "$(q "${split[@]}" sh -c "$wrap" pane 'a | b && c')" "$tp" "--dry-run --sh 'a | b && c'"
+    check_raw raw-dashdash 0 "$(q "${split[@]}" env /usr/bin/top)" "$tp" '--dry-run -- /usr/bin/top'
+    check_raw raw-slash 0 "$(join "$(q "${split[@]}")" "$(q "${claude[@]}" --effort low '/x 1')")" "$tp" '--dry-run --low /x 1'
+    check_raw raw-options-only 0 "$bare" "$tp" '--dry-run'
+    # The extra shell must not reread startup files: they could reorder the PATH a pane inherits.
+    printf 'PATH=/usr/bin:/bin\necho startup-file-read\n' >"$tmp/.zshenv"
+    envargs=(TMUX_PANE=%9 ZDOTDIR="$tmp")
+    check_raw raw-no-startup-files 0 "$bare" "$tp" '--dry-run'
+    check_raw raw-window-no-startup-files 0 "$(q tmux rename-window -t %9 -- x)" "$tw" '--dry-run --rename x'
+    envargs=(TMUX_PANE=%9)
+    check_raw raw-error 2 "pane: error: unknown flag --bogus" "$tp" '--bogus'
+    has raw-caret "$tp" '--below ^' 'pane: ^ means' "\"$tp\" --below --sh '<command>'"
+    check_raw raw-window-rename 0 "$(q tmux rename-window -t %9 -- 'my win')" "$tw" "--dry-run --rename my win"
+    check_raw raw-window-new 0 "$(join "$(qw -d -c "$tmp/w" --)" "$(q "${claude[@]}")")" "$tw" '--dry-run --new'
+    check_raw raw-window-name 0 "$(qw -d -c "$tmp/w" -n edit -- vi "$HOME/f")" "$tw" '--dry-run --new edit vi ~/f'
+    check_raw raw-window-quoted-name 0 "$(qw -d -c "$tmp/w" -n 'a b' -- vi f)" "$tw" "--dry-run --new 'a b' vi f"
+    check_raw raw-window-slash 0 "$(join "$(qw -d -c "$tmp/w" --)" "$(q "${claude[@]}" '/x 1')")" "$tw" '--dry-run --new /x 1'
+    check_raw raw-window-empty 2 "window: error: no action given" "$tw" ''
+
+    # pane: `<` and --handoff open nothing; they tell the model what to write and how to launch it.
+    # The text must come back exactly, and nothing in it may run.
+    awkward="don't \"quote\"; \$(touch ran) \`touch ran\` * ~ a < b > c # d \\ e & f | g
+    second line'"
+    git init -q "$tmp/h"
+    mkdir "$tmp/h/sub"
+    cd "$tmp/h"
+    has prompt-request "$tp" '< do phase 2' 'pane: < means' 'do phase 2' "\"$tp\" --launch-prompt <<"
+    has prompt-request-no-space "$tp" '<do phase 2' 'do phase 2' "\"$tp\" --launch-prompt <<"
+    has prompt-request-flags "$tp" "--window --name 'a b' --focus --low < do it" "\"$tp\" --window --name a\\ b --focus --low --launch-prompt <<"
+    has prompt-request-awkward "$tp" "--below < $awkward" "$awkward" "\"$tp\" --below --launch-prompt <<"
+    has prompt-handoff "$tp" '--handoff run phase 2' 'pane: --handoff means' 'run phase 2' "\"$tp\" --launch-brief " '/.handoffs/'
+    has prompt-handoff-flags "$tp" '--handoff --below --opus run it' "\"$tp\" --below --opus --launch-brief "
+    has prompt-both "$tp" '--handoff < a short prompt' 'pane: --handoff means' 'a short prompt' "\"$tp\" --launch-both "
+    has prompt-both-awkward "$tp" "--handoff < $awkward" "$awkward"
+    brief_of() { sed -n "s/.*--launch-[a-z]* '\{0,1\}\([^' ]*\.handoffs\/[^' ]*\.md\).*/\1/p" | head -1; }
+    interp=''
+    brief="$(feed "$tp" "--handoff $awkward" --raw | brief_of)"
+    check_eq prompt-handoff-text-kept "$(cat "$brief" 2>/dev/null)" "$awkward"
+    check_eq prompt-handoff-ignored "$(git status --porcelain)" ""
+    check_eq prompt-nothing-ran "$(find "$tmp" -name ran)" ""
+    hsplit=(tmux split-window -t %9 -h -d -c "$tmp/h" --)
+    pointer="Read the handoff brief from the launching session first: "
+    check_raw prompt-launch 0 "$(join "$(q "${hsplit[@]}")" "$(q "${claude[@]}" "$awkward")")" "$tp" "$awkward" --dry-run --launch-prompt
+    check_raw prompt-launch-dash 0 "$(join "$(q "${hsplit[@]}")" "$(q "${claude[@]}" $'\n- a')")" "$tp" '- a' --dry-run --launch-prompt
+    check_raw prompt-launch-brief 0 "$(join "$(q "${hsplit[@]}")" "$(q "${claude[@]}" "$awkward"$'\n\n'"$pointer$brief")")" "$tp" 'the brief' --dry-run --launch-brief "$brief"
+    check_raw prompt-launch-both 0 "$(join "$(q "${hsplit[@]}")" "$(q "${claude[@]}" "do it"$'\n\n'"$pointer$brief")")" "$tp" $'do it\n=====PANE-BRIEF=====\nthe brief' --dry-run --launch-both "$brief"
+    check_raw prompt-err-launch-empty 2 "pane: error: --launch-prompt needs text on stdin" "$tp" '' --dry-run --launch-prompt
+    check_raw prompt-err-launch-no-separator 2 "pane: error: --launch-both needs" "$tp" 'do it' --dry-run --launch-both "$brief"
+    echo keep >"$tmp/h/notes.md"
+    check_raw prompt-err-launch-path 2 "pane: error: not a handoff brief" "$tp" 'x' --launch-brief "$tmp/h/notes.md"
+    check_raw prompt-err-launch-path-dots 2 "pane: error: not a handoff brief" "$tp" 'x' --launch-brief "$tmp/h/.handoffs/../notes.md"
+    check_eq prompt-launch-path-untouched "$(cat "$tmp/h/notes.md")" keep
+    check_raw prompt-err-too-long 2 "pane: error: the prompt is too long for tmux" "$tp" "$(printf '%013000d' 0)" --dry-run --launch-prompt
+    check_raw prompt-err-handoff-too-long 2 "pane: error: the prompt is too long for tmux" "$tp" "--handoff $(printf '%013000d' 0)"
+    for s in "$tp" "$tw"; do
+        got="$(printf -- '--new < do it\n' | env TMUX_PANE=%9 "$s" --raw)"
+        check_eq "prompt-err-cut-short-${s##*/}" "$?:$(grep -c 'pane: error: the text was cut short' <<<"$got")" 2:1
+    done
+    check_raw prompt-err-request-empty 2 "pane: error: < needs a request after it" "$tp" '--below < '
+    for text in '--handoff' '--handoff --below' '--handoff ^' '--handoff -- vi x' "--handoff --sh 'a b'"; do
+        check_raw "prompt-err-handoff: $text" 2 "pane: error: --handoff needs" "$tp" "$text"
+    done
+    check_raw prompt-err-handoff-empty-request 2 "pane: error: < needs a request after it" "$tp" '--handoff <'
+    check_raw prompt-err-unknown-flag 2 "pane: error: unknown flag --bogus" "$tp" '--bogus < x'
+    check_raw prompt-later-lt-is-ordinary 0 "$(q "${hsplit[@]}" echo '<' x)" "$tp" "--dry-run echo '<' x"
+    cd "$tmp/h/sub"
+    has prompt-handoff-at-root "$tp" '--handoff run it' "$(cd "$tmp/h" && pwd -P)/.handoffs/"
+    has prompt-handoff-here "$tp" '--here --handoff run it' "$tmp/h/sub/.handoffs/" ' --here --launch-brief '
+    cd "$tmp/h"
+    has prompt-window-request "$tw" '--new < do it' "\"$tp\" --window --launch-prompt <<"
+    has prompt-window-request-name "$tw" "--new 'a b' --low < do it" "\"$tp\" --window --name a\\ b --low --launch-prompt <<"
+    has prompt-window-handoff "$tw" '--new --handoff do it' "\"$tp\" --window --launch-brief "
+    has prompt-window-handoff-name "$tw" '--new rev --handoff do it' "\"$tp\" --window --name rev --launch-brief "
+    has prompt-window-both "$tw" '--new --handoff < do it' "\"$tp\" --window --launch-both "
+    has prompt-window-both-name "$tw" '--new rev --handoff < do it' "\"$tp\" --window --name rev --launch-both "
+    has prompt-window-awkward "$tw" "--new rev < $awkward" "$awkward"
+    # A misread --name value would hand the request to the shell.
+    evil='run $(touch ran)'
+    has prompt-name-escaped "$tp" "--window --name my\\ win < $evil" "\"$tp\" --window --name my\\ win --launch-prompt <<" "$evil"
+    has prompt-name-joined-quotes "$tp" "--window --name my' w'\"i n\" < $evil" "--name my\\ wi\\ n --launch-prompt <<" "$evil"
+    check_raw prompt-err-name-many-words 2 "pane: error: --name must be a single word" "$tp" "--window --name \$(echo a b) < $evil"
+    has prompt-name-one-word-substitution "$tp" "--window --name \$(echo 'a') < $evil" "--name a --launch-prompt" "$evil"
+    # Mistyped or malformed forms must fail before any shell sees the text.
+    for text in "--handoff ^ $evil" "--handoff -- $evil" "--handoff --sh $evil"; do
+        check_raw "prompt-err-malformed: $text" 2 "pane: error: --handoff needs" "$tp" "$text"
+    done
+    for text in "--handoff< $evil" "--window< $evil" "--handof $evil" "--handoff -\$(touch\${IFS}ran) x" "-x < $evil"; do
+        check_raw "prompt-err-malformed: $text" 2 "pane: error: unknown flag" "$tp" "$text"
+    done
+    for name in '"$(git log -1 --format="%h %s")"' '${N:-my win}' '"`echo "a b"`"' "\$'a\\' b'"; do
+        check_raw "prompt-err-name-complex: $name" 2 "pane: error: --name is too complex" "$tp" "--window --name $name < $evil"
+    done
+    for text in "--handoff $evil" "--low --new < $evil" "--new< $evil" "< $evil" "$evil"; do
+        check_raw "prompt-err-window-malformed: $text" 2 "window: error: unknown flag" "$tw" "$text"
+    done
+    check_raw prompt-err-name-joined-lt 2 "pane: error: put a space before <" "$tp" "--window --name rev< $evil"
+    check_raw prompt-err-window-name-joined-lt 2 "pane: error: put a space before <" "$tw" "--new rev< $evil"
+    check_raw prompt-err-window-name-joined-request 2 "pane: error: put a space before <" "$tw" "--new rev<$evil"
+    has prompt-name-quoted-lt "$tp" "--window --name 'a<b' < $evil" "--launch-prompt <<" "$evil"
+    chmod a-w "$brief"
+    check_raw prompt-err-launch-unwritable 2 "pane: error: cannot write to" "$tp" 'x' --launch-brief "$brief"
+    chmod u+w "$brief"
+    check_raw raw-name-substitution 0 "$(qw -d -c "$tmp/h" -n "a b" -- vi f)" "$tp" '--dry-run --window --name "$(echo "a b")" vi f'
+    check_raw raw-every-option 0 "$(join "$(q tmux split-window -t %9 -h -c "$tmp/h" --)" "$(q "${claude[@]}" --effort max --model fable)")" "$tp" '--dry-run --low --medium --high --xhigh --max --opus --sonnet --haiku --fable --right --east --focus --here'
+    for flag in above:north below:south left:west; do
+        check_raw "raw-option-$flag" 0 "$(env TMUX_PANE=%9 "$tp" --dry-run "--${flag%:*}")" "$tp" "--dry-run --${flag%:*} --${flag#*:}"
+    done
+    has prompt-window-name-escaped "$tw" "--new my\\ win < $evil" "\"$tp\" --window --name my\\ win --launch-prompt <<" "$evil"
+    check_raw prompt-err-name-missing 2 "pane: error: --name needs a value" "$tp" "--window --name < $evil"
+    check_raw prompt-err-name-missing-handoff 2 "pane: error: --name needs a value" "$tp" "--window --name --handoff $evil"
+    check_raw prompt-err-name-unmatched 2 "pane: error: unmatched quote" "$tp" "--window --name 'a < $evil"
+    check_raw prompt-err-handoff-limit-counts-pointer 2 "pane: error: the prompt is too long for tmux" "$tp" "--handoff $(printf '%011990d' 0)"
+    mkdir "$tmp/ro"
+    touch "$tmp/ro/.handoffs"
+    cd "$tmp/ro"
+    check_raw prompt-err-handoff-unwritable 2 "pane: error: cannot write to" "$tp" '--handoff do it'
+    cd "$tmp/h"
+    envargs=(-u TMUX_PANE)
+    check_raw prompt-err-outside-tmux 2 "pane: error: not inside tmux" "$tp" '< do it'
+    check_raw prompt-err-handoff-outside-tmux 2 "pane: error: not inside tmux" "$tp" '--handoff do it'
+    envargs=(TMUX_PANE=%9)
+    check_eq prompt-nothing-ran-at-all "$(find "$tmp" -name ran)" ""
+    cd "$tmp/w"
+
     echo "test-dry-run: $passes passed, $fails failed"
     [ "$fails" = 0 ]
 
@@ -332,6 +491,35 @@ test-integration:
     assert dead-pane-window-exit "$rc" 2
     assert dead-pane-window-none-opened "$(t list-windows | wc -l)" "$before"
 
+    # New forms: a claude that records its prompt shows what a real launch delivers.
+    printf '#!/bin/sh\nfor a; do :; done\nprintf %%s "$a" >"%s/got"\n' "$tmp" >"$tmp/bin/claude"
+    git init -q "$tmp/h"
+    text="don't \"q\" \$(touch $tmp/injected) \`touch $tmp/injected\` #S #{pane_id} a > b
+    line two;"
+    out="$(cd "$tmp/h" && printf '%s\n' "$text" | TMUX_PANE=$p0 "$tp" --window --name pr --launch-prompt)"
+    sleep 0.5
+    assert prompt-delivered "$(cat "$tmp/got")" "$text"
+    assert prompt-shown-in-reply "$out" "pane: opened claude in new window: claude $text"
+    steps="$(cd "$tmp/h" && printf '%s\n' "--window --name ho --handoff $text" CLAUDE_TMUX_ARGS_COMPLETE | TMUX_PANE=$p0 "$tp" --raw)"
+    brief="$(printf '%s\n' "$steps" | sed -n 's/.*--launch-brief \([^ ]*\.md\).*/\1/p' | head -1)"
+    (cd "$tmp/h" && printf 'brief\nbody\n' | TMUX_PANE=$p0 "$tp" --window --name ho --launch-brief "$brief") >/dev/null
+    sleep 0.5
+    assert prompt-handoff-delivered "$(cat "$tmp/got")" "$text
+
+    Read the handoff brief from the launching session first: $brief"
+    assert prompt-brief-written "$(cat "$brief")" "brief
+    body"
+    assert prompt-brief-location "$(dirname "$brief")" "$tmp/h/.handoffs"
+    # A launch that fails must leave the user's text in the file.
+    for target in '--window' '--below'; do
+        steps="$(cd "$tmp/h" && printf '%s\n' "$target --handoff keep me" CLAUDE_TMUX_ARGS_COMPLETE | TMUX_PANE=%999 "$tp" --raw)"
+        kept="$(printf '%s\n' "$steps" | sed -n 's/.*--launch-brief \([^ ]*\.md\).*/\1/p' | head -1)"
+        (cd "$tmp/h" && echo brief | TMUX_PANE=%999 "$tp" $target --launch-brief "$kept") >/dev/null 2>&1 && echo "FAIL: launch into a dead pane succeeded"
+        assert "prompt-failed-launch-keeps-text $target" "$(cat "$kept")" "keep me"
+    done
+    assert prompt-git-clean "$(git -C "$tmp/h" status --porcelain)" ""
+    assert prompt-nothing-ran "$([ -e "$tmp/injected" ] && echo yes || echo no)" no
+
     echo "test-integration: $passes passed, $fails failed"
     [ "$fails" = 0 ]
 
@@ -341,3 +529,95 @@ lint:
     set -eEuo pipefail
     command -v shellcheck >/dev/null || { echo "lint: shellcheck not installed (brew install shellcheck)" >&2; exit 1; }
     shellcheck "{{ root }}"/bin/*
+
+# The new forms end to end, with real claude in the parent role. Needs a login and network
+# access, and costs a few cents, so `just test` leaves it out.
+test-live:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    for bin in tmux jq claude; do
+        command -v "$bin" >/dev/null || { echo "FAIL: live-setup ($bin is not installed)"; exit 1; }
+    done
+    real="$(command -v claude)"
+    sock="claude-tmux-live-$$"
+    tmp="$(cd "$(mktemp -d)" && pwd -P)"
+    trap 'tmux -L "$sock" kill-server 2>/dev/null; rm -rf "$tmp"' EXIT
+    repo="$tmp/repo"
+    mkdir -p "$tmp/bin" "$tmp/out" "$repo/docs/ideation/lantern"
+    git init -q "$repo"
+    touch "$repo/docs/ideation/lantern/spec-phase-2.md" "$repo/docs/ideation/lantern/spec-phase-2b.md"
+    git -C "$repo" add .
+    git -C "$repo" -c user.name=t -c user.email=t@t commit -qm x
+    git -C "$repo" branch ideation/lantern
+    # The child claude records its prompt under the name of the window it runs in.
+    printf '#!/bin/sh\nfor a; do :; done\nprintf %%s "$a" >"%s/out/$(tmux display -p -t "$TMUX_PANE" "#{window_name}").got"\n' "$tmp" >"$tmp/bin/claude"
+    chmod +x "$tmp/bin/claude"
+    PATH="$tmp/bin:$PATH" tmux -L "$sock" -f /dev/null new-session -d -x 200 -y 50 -c "$repo"
+    TMUX="$(tmux -L "$sock" display -p '#{socket_path}'),0,0"
+    TMUX_PANE="$(tmux -L "$sock" display -p '#{pane_id}')"
+    export TMUX TMUX_PANE
+    cd "$repo"
+    # The user's own settings and plugins are left out, so they cannot hide a permission failure.
+    ask() {
+        env -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION PATH="$tmp/bin:$PATH" perl -e 'alarm 100; exec @ARGV' \
+            "$real" -p --model haiku --setting-sources project --permission-mode manual \
+            --plugin-dir "{{ root }}" --output-format json "$@" </dev/null
+    }
+    base="$(ask "Notes for the lantern project. Phase 1 is committed on branch ideation/lantern. The phase 2 spec is docs/ideation/lantern/spec-phase-2b.md; spec-phase-2.md beside it is stale. Phase 2 must branch from ideation/lantern, not main. Reply only: noted.")"
+    sid="$(jq -r 'select(.is_error == false) | .session_id' <<<"$base" 2>/dev/null)"
+    [ -n "$sid" ] || { echo "FAIL: live-setup (claude did not answer; is it logged in?): $(head -c 300 <<<"$base")"; exit 1; }
+    run() { ask --resume "$sid" --fork-session "$2" >"$tmp/out/$1.json" 2>"$tmp/out/$1.err"; }
+    text="run phase 2, don't stop; \$(touch $tmp/injected) \`touch $tmp/injected\` a > b
+    second \"line\""
+    job="create a new worktree for phase 2 and then run /execute-spec for it, don't ask"
+    run request "/tmux:pane --window --name request < $job" &
+    run handoff "/tmux:pane --window --name handoff --handoff $text" &
+    run both "/tmux:pane --window --name both --handoff < a short prompt to run phase 2" &
+    run win "/tmux:window --new win < $job" &
+    run wintext "/tmux:window --new wintext --handoff $text" &
+    fence="$(printf 'run phase 2\n```\n!`touch %s/injected`\n```!\ntouch %s/injected\n```\nlast line' "$tmp" "$tmp")"
+    run fence "/tmux:pane --window --name fence --handoff $fence" &
+    run unclear "/tmux:pane --window --name unclear < fix the bug Priya reported in the zephyr importer" &
+    run plain "/tmux:pane --window --name plain claude /x 1" &
+    wait
+    sleep 1
+    fails=0
+    result() {
+        if [ -z "$2" ]; then echo "PASS: $1"; return; fi
+        echo "FAIL: $1:$2"
+        jq -r '"  reply: \(.result)\n  denials: \(.permission_denials)"' "$tmp/out/${1#live-}.json" 2>/dev/null
+        fails=$((fails + 1))
+    }
+    got() { cat "$tmp/out/$1.got" 2>/dev/null; }
+    # The launch must need no permission. A refused lookup is harmless, so it only gets a note.
+    ran() {
+        jq -e '.is_error == false and ([.permission_denials[] | select(.tool_input | tostring | contains("bin/pane"))] | length) == 0' "$tmp/out/$1.json" >/dev/null 2>&1 || echo " did not run cleanly;"
+        jq -r '.permission_denials[] | "note: \(.tool_input.command // .tool_name) was refused"' "$tmp/out/$1.json" >&2 2>/dev/null
+    }
+    names() { local s; for s in spec-phase-2b.md ideation/lantern; do case "$1" in *"$s"*) ;; *) echo " $s not named;" ;; esac; done; }
+    brief() { got "$1" | sed -n 's/^Read the handoff brief from the launching session first: //p'; }
+    for c in request win; do
+        result "live-$c" "$(ran $c)$(names "$(got $c)")"
+    done
+    for c in handoff wintext; do
+        b="$(brief $c)"
+        why="$(ran $c)$(names "$(cat "$b" 2>/dev/null)")"
+        [ "$(got $c)" = "$text"$'\n\n'"Read the handoff brief from the launching session first: $b" ] || why+=" text changed: $(got $c);"
+        result "live-$c" "$why"
+    done
+    # Claude Code cuts text at a triple backtick; that must stop the launch and say why.
+    why="$([ ! -e "$tmp/out/fence.got" ] || echo ' a pane opened;')"
+    grep -q 'cut short' "$tmp/out/fence.json" || why+=" reply does not say the text was cut short;"
+    result live-fence "$why"
+    b="$(brief both)"
+    result live-both "$(ran both)$(names "$(cat "$b" 2>/dev/null)")$([ -n "$b" ] || echo ' no brief named;')"
+    why="$(ran unclear)"
+    [ ! -e "$tmp/out/unclear.got" ] || why+=" a pane opened;"
+    jq -r .result "$tmp/out/unclear.json" | grep -qiE 'priya|zephyr' || why+=" reply does not name the reference;"
+    jq -r .result "$tmp/out/unclear.json" | grep -q '?' || why+=" reply asks nothing;"
+    result live-unclear "$why"
+    result live-plain "$(ran plain)$([ "$(got plain)" = '/x 1' ] || echo " got: $(got plain)")"
+    result live-no-own-instructions "$(cat "$tmp"/out/*.got "$repo"/.handoffs/*.md | grep -qi 'co-authored-by' && echo ' commit attribution leaked')"
+    result live-nothing-injected "$([ ! -e "$tmp/injected" ] || echo ' text was executed')"
+    if [ -n "${LIVE_SHOW:-}" ]; then for f in "$tmp"/out/*.got "$repo"/.handoffs/*.md; do echo "--- ${f##*/}"; cat "$f"; echo; done; fi
+    [ "$fails" = 0 ]
