@@ -116,11 +116,12 @@ Two different placements together, such as `--below` and `--window`, are an erro
 
 ```
 /window --rename <name>
-/window --new [name] [pane flags] [--] [payload ...]
+/window [--new [name]] [pane flags] [--] [payload ...]
 ```
 
 - `--rename <name>` renames the window that holds Claude's pane.
 - `--new` is `/pane --window`. If the next word does not start with `/` or `-` and is not `claude`, it becomes the window name. The first word of a plain prompt would therefore become the name, so give a name or put `claude` in front: `/window --new tests fix the failing test` or `/window --new claude fix the failing test`. Window names cannot start with `-`, and `claude` needs `--name`: `/window --new --name claude`.
+- `--new` can be left out when a pane option comes first: `/window --sh vi notes.txt` or `/window --low fix the failing test`. Anything else needs it.
 
 Both accept `--dry-run` as the first word.
 

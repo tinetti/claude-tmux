@@ -2,15 +2,16 @@
 # window: rename the window holding $TMUX_PANE, or open a new window via `pane --window`.
 set -euo pipefail
 
-usage='usage: window [--dry-run] --rename <name> | [--dry-run] --new [name] [pane flags] [< request | --handoff <text> | --handoff < request | --sh [<command>] | -- <program> [args] | [claude] <prompt> | /command args]'
+usage='usage: window [--dry-run] --rename <name> | [--dry-run] [--new [name]] [pane flags] [< request | --handoff <text> | --handoff < request | --sh [<command>] | -- <program> [args] | [claude] <prompt> | /command args]'
 
 die() {
     printf 'window: error: %s\n%s\n' "$1" "$usage"
     exit 2
 }
 
-# --raw: the arguments are unexpanded text on stdin. --new becomes `--window [--name <name>]` in
-# front of the remaining text, which only pane parses; the rest goes through the user's shell.
+# --raw: the arguments are unexpanded text on stdin. --new, implied by a leading pane option,
+# becomes `--window [--name <name>]` in front of the remaining text, which only pane parses;
+# --rename goes through the user's shell.
 if [ "${1:-}" = --raw ]; then
     raw=$(cat)
     marker=$'\n'CLAUDE_TMUX_ARGS_COMPLETE # see pane; it reports a missing marker
@@ -32,10 +33,12 @@ if [ "${1:-}" = --raw ]; then
         esac
         exec "$(dirname "$0")/pane" --raw <<<"$options $rest$marker"
     fi
-    # Only --rename takes shell words; anything else is a mistake, and may hold prompt text.
+    # Only --rename takes shell words; anything else goes to pane or is a mistake, and may hold
+    # prompt text.
     word=${rest%%[[:space:]]*}
     case "$word" in
         --rename) ;;
+        -*) exec "$(dirname "$0")/pane" --raw <<<"$options $rest$marker" ;;
         '') die "no action given" ;;
         *) die "unknown flag $word" ;;
     esac
@@ -74,8 +77,8 @@ case "$1" in
         "${argv[@]}"
         printf 'window: renamed window to %s\n' "$name"
         ;;
-    --new)
-        shift
+    --new | -*)
+        [ "$1" != --new ] || shift
         args=(--window)
         [ "$dry" = 0 ] || args+=(--dry-run)
         case "${1:-}" in

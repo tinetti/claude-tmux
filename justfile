@@ -200,7 +200,10 @@ test-dry-run:
     check win-new-claude-word 0 "$(join "$(qw -d -c "$tmp/w" --)" "$(q "${claude[@]}" "/mar 123")")" -- "$tw" --dry-run --new claude /mar 123
     check win-new-name-claude-word 0 "$(join "$(qw -d -c "$tmp/w" -n rev --)" "$(q "${claude[@]}" "/mar 123")")" -- "$tw" --dry-run --new rev claude /mar 123
     check win-err-noargs 2 "window: error: no action given" -- "$tw"
-    check win-err-unknown 2 "window: error: unknown flag --bogus" -- "$tw" --bogus
+    check win-implied-new 0 "$(qw -d -c "$tmp/w" -- vi f.txt)" -- "$tw" --dry-run -- vi f.txt
+    check win-implied-new-claude 0 "$(join "$(qw -d -c "$tmp/w" --)" "$(q "${claude[@]}" --effort low "/x 1")")" -- "$tw" --dry-run --low /x 1
+    check win-err-unknown 2 "pane: error: unknown flag --bogus" -- "$tw" --bogus
+    check win-err-word 2 "window: error: unknown flag bogus" -- "$tw" bogus
     check win-err-rename-noname 2 "window: error: --rename needs a name" -- "$tw" --dry-run --rename
     envargs=(-u TMUX_PANE)
     check win-err-outside-tmux 2 "window: error: not inside tmux" -- "$tw" --dry-run --rename x
@@ -258,6 +261,11 @@ test-dry-run:
     check_raw raw-sh-partly-quoted 0 "$(shell_line "'a b' c 'd'")" "$tp" "--dry-run --sh 'a b' c 'd'"
     check_raw raw-err-sh-empty 2 "pane: error: --sh needs one quoted command" "$tp" "--dry-run --sh ''"
     check_raw raw-window-sh 0 "$(qw -d -c "$tmp/w" -n logs -- sh -c "$wrap" pane 'a | b')" "$tw" '--dry-run --new logs --sh a | b'
+    # A leading pane option implies --new.
+    for text in "--sh vi notes.txt" "--sh 'vi notes.txt'"; do
+        check_raw "raw-window-implied-new: $text" 0 "$(qw -d -c "$tmp/w" -- sh -c "$wrap" pane 'vi notes.txt')" "$tw" "--dry-run $text"
+    done
+    check_raw raw-window-implied-new-name 0 "$(qw -d -c "$tmp/w" -n logs -- sh -c "$wrap" pane 'a | b')" "$tw" '--dry-run --name logs --sh a | b'
     plain="don't stop; fix a > b & \$(touch ran) \`touch ran\` *?"
     check_raw raw-plain 0 "$(prompt_line "$plain")" "$tp" "--dry-run $plain"
     check_raw raw-plain-claude 0 "$(prompt_line "$plain")" "$tp" "--dry-run claude $plain"
@@ -365,7 +373,11 @@ test-dry-run:
     for name in '"$(git log -1 --format="%h %s")"' '${N:-my win}' '"`echo "a b"`"' "\$'a\\' b'"; do
         check_raw "prompt-err-name-complex: $name" 2 "pane: error: --name is too complex" "$tp" "--window --name $name < $evil"
     done
-    for text in "--handoff $evil" "--low --new < $evil" "--new< $evil" "< $evil" "$evil"; do
+    has prompt-window-implied-handoff "$tw" "--handoff $evil" "\"$tp\" --window --launch-brief " "$evil"
+    for text in "--low --new < $evil" "--new< $evil" "--renam $evil" "--rename< $evil"; do
+        check_raw "prompt-err-window-malformed: $text" 2 "pane: error: unknown flag" "$tw" "$text"
+    done
+    for text in "< $evil" "$evil"; do
         check_raw "prompt-err-window-malformed: $text" 2 "window: error: unknown flag" "$tw" "$text"
     done
     check_raw prompt-err-name-joined-lt 2 "pane: error: put a space before <" "$tp" "--window --name rev< $evil"
