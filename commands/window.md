@@ -1,6 +1,6 @@
 ---
 description: Rename the current tmux window, or open a new one running claude or a shell command
-argument-hint: "--rename <name> | --new [name] [--low|...|--max] [--opus|...|--fable] [--focus] [--here|--worktree] [prompt | /command args | < request | --handoff <text> | --sh [command] | -- program args]"
+argument-hint: "--rename <name> | [--new [name]] [--low|...|--max] [--opus|...|--fable] [--focus] [--here|--worktree] [prompt | /command args | < request | --handoff <text> | --sh [command] | -- program args]"
 allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/window" *), Bash("${CLAUDE_PLUGIN_ROOT}/bin/pane" *)
 disable-model-invocation: true
 model: haiku
