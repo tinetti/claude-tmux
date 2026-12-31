@@ -10,7 +10,7 @@
 # A request that is itself a /command is run here with `claude -p`; its output is the prompt.
 set -euo pipefail
 
-usage='usage: pane [--dry-run] [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable] [--above|--below|--left|--right | --window [--name <n>]] [--focus] [--here|--worktree] [< request | --handoff <text> | --handoff < request | ^ | --sh [<command>] | -- <program> [args] | [claude] <prompt> | /command args]'
+usage='usage: pane [--dry-run] [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable] [--above|--below|--left|--right|--window] [--name <n>] [--focus] [--here|--worktree] [< request | --handoff <text> | --handoff < request | ^ | --sh [<command>] | -- <program> [args] | [claude] <prompt> | /command args]'
 
 # Errors go to stdout so `!` injection carries them into the conversation.
 die() {
@@ -211,8 +211,6 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-[ -z "$name" ] || [ "$layout" = window ] || die "--name requires --window"
-
 [ "$here$worktree" != 11 ] || die "--here and --worktree cannot be combined"
 
 if [ -n "$launch" ]; then
@@ -241,6 +239,7 @@ else
 fi
 
 if [ "$mode" = shell ]; then
+    [ -z "$name" ] || [ "$layout" = window ] || die "--name requires --window or claude"
     for flag in "$effort" "$model"; do
         [ -z "$flag" ] || die "--$flag applies only to claude (payload '${1:---sh}' is a shell command)"
     done
@@ -432,7 +431,7 @@ fi
 # tmux expands formats in -c and -n; #{l:##} is a literal `#`.
 hash='#{l:##}'
 argv+=(-c "${dir//'#'/$hash}")
-[ -z "$name" ] || argv+=(-n "${name//'#'/$hash}")
+[ -z "$name" ] || [ "$layout" != window ] || argv+=(-n "${name//'#'/$hash}")
 argv+=(--)
 
 if [ "$mode" = claude ]; then
@@ -443,6 +442,7 @@ if [ "$mode" = claude ]; then
     argv+=(env -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION claude)
     [ -z "$effort" ] || argv+=(--effort "$effort")
     [ -z "$model" ] || argv+=(--model "$model")
+    [ -z "$name" ] || argv+=(--name "$name")
     IFS=' '
     if [ "$verbatim" = 1 ]; then
         argv+=("$@")
@@ -453,7 +453,7 @@ if [ "$mode" = claude ]; then
         check_length "$prompt"
         argv+=("$prompt")
     fi
-    what="claude${effort:+ --effort $effort}${model:+ --model $model}${*:+ $*}"
+    what="claude${effort:+ --effort $effort}${model:+ --model $model}${name:+ --name $name}${*:+ $*}"
 elif [ "$sh_string" = 1 ] && [ $# -eq 0 ]; then
     # shellcheck disable=SC2016 # expanded by the pane's sh, not here
     argv+=(sh -c 'unset CLAUDECODE CLAUDE_CODE_CHILD_SESSION; exec "${SHELL:-sh}"' pane)

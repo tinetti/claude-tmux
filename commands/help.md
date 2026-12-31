@@ -22,7 +22,8 @@ Options come before the payload:
 
 - Effort (claude only): `--low` `--medium` `--high` `--xhigh` `--max`
 - Model (claude only): `--opus` `--sonnet` `--haiku` `--fable`
-- Placement: `--right` (default), `--left`, `--above`, `--below`, or `--window [--name <n>]`; add `--focus` to move there
+- Placement: `--right` (default), `--left`, `--above`, `--below`, or `--window`; add `--focus` to move there
+- Name: `--name <n>` names the claude session, and the window if it opens one
 - Compass aliases: `--north` (above), `--south` (below), `--east` (right), `--west` (left)
 - Directory: panes start in the project root; `--here` starts in Claude's current directory
 - `--`: treat the payload as a program, even if it starts with `/` or `claude`
