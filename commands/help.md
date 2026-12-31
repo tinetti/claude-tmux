@@ -32,6 +32,6 @@ Options come before the payload:
 **/tmux:window**: rename this window or open a new one
 
 - `/tmux:window --rename <name>`
-- `/tmux:window --new [name] [pane options] [payload]`: also takes `<` and `--handoff`; `--new` is optional before a pane option, as in `/tmux:window --sh vi notes.txt`
+- `/tmux:window [--name <n>] [options] [payload]`: the same as `/tmux:pane --window`, with the same options and payloads
 
 Close a finished claude pane with `prefix x`.

@@ -138,9 +138,9 @@ test-dry-run:
     repo="$(cd "$tmp/repo" && pwd -P)"
     cd "$tmp/repo/a/b"
     check dir-subdir-opens-root 0 "$(q tmux split-window -t %9 -h -d -c "$repo" -- env htop)" -- "$tp" --dry-run -- htop
-    check dir-window-opens-root 0 "$(qw -d -c "$repo" -- vi f)" -- "$tw" --dry-run --new -- vi f
+    check dir-window-opens-root 0 "$(qw -d -c "$repo" -- vi f)" -- "$tw" --dry-run -- vi f
     check dir-here 0 "$(q tmux split-window -t %9 -h -d -c "$tmp/repo/a/b" -- env htop)" -- "$tp" --dry-run --here -- htop
-    check dir-window-here 0 "$(qw -d -c "$tmp/repo/a/b" -- vi f)" -- "$tw" --dry-run --new --here -- vi f
+    check dir-window-here 0 "$(qw -d -c "$tmp/repo/a/b" -- vi f)" -- "$tw" --dry-run --here -- vi f
     has_here() { env "${envargs[@]}" "$tp" "$@" | grep -c -- 'add --here right before' || true; }
     check_eq dir-caret-subdir "$(has_here ^)" 1
     check_eq dir-caret-here "$(has_here --here ^)" 0
@@ -150,7 +150,7 @@ test-dry-run:
     cd "$tmp/repo/.worktrees/wt/c"
     check dir-worktree-opens-main 0 "$(q tmux split-window -t %9 -h -d -c "$repo" -- env htop)" -- "$tp" --dry-run -- htop
     check dir-worktree-flag 0 "$(q tmux split-window -t %9 -h -d -c "$repo/.worktrees/wt" -- env htop)" -- "$tp" --dry-run --worktree -- htop
-    check dir-window-worktree-flag 0 "$(qw -d -c "$repo/.worktrees/wt" -- vi f)" -- "$tw" --dry-run --new --worktree -- vi f
+    check dir-window-worktree-flag 0 "$(qw -d -c "$repo/.worktrees/wt" -- vi f)" -- "$tw" --dry-run --worktree -- vi f
     check dir-worktree-here 0 "$(q tmux split-window -t %9 -h -d -c "$tmp/repo/.worktrees/wt/c" -- env htop)" -- "$tp" --dry-run --here -- htop
     check err-here-worktree 2 "pane: error: --here and --worktree cannot be combined" -- "$tp" --dry-run --here --worktree
     check_eq dir-caret-worktree "$(has_here ^)" 1
@@ -191,19 +191,20 @@ test-dry-run:
 
     # window
     check win-rename 0 "$(q tmux rename-window -t %9 -- reviews)" -- "$tw" --dry-run --rename reviews
-    check win-new-bare 0 "$(join "$(qw -d -c "$tmp/w" --)" "$(q "${claude[@]}")")" -- "$tw" --dry-run --new
-    check win-new-name 0 "$(join "$(qw -d -c "$tmp/w" -n rev --)" "$(q "${claude[@]}")")" -- "$tw" --dry-run --new rev
-    check win-new-claude 0 "$(join "$(qw -d -c "$tmp/w" --)" "$(q "${claude[@]}" "/mr:review 9")")" -- "$tw" --dry-run --new /mr:review 9
-    check win-new-name-claude 0 "$(join "$(qw -d -c "$tmp/w" -n rev --)" "$(q "${claude[@]}" --effort low "/mr:review 9")")" -- "$tw" --dry-run --new rev --low /mr:review 9
-    check win-new-name-shell 0 "$(qw -d -c "$tmp/w" -n edit -- vi f.txt)" -- "$tw" --dry-run --new edit -- vi f.txt
-    check win-new-dashdash 0 "$(qw -d -c "$tmp/w" -- vi f.txt)" -- "$tw" --dry-run --new -- vi f.txt
-    check win-new-claude-word 0 "$(join "$(qw -d -c "$tmp/w" --)" "$(q "${claude[@]}" "/mar 123")")" -- "$tw" --dry-run --new claude /mar 123
-    check win-new-name-claude-word 0 "$(join "$(qw -d -c "$tmp/w" -n rev --)" "$(q "${claude[@]}" "/mar 123")")" -- "$tw" --dry-run --new rev claude /mar 123
-    check win-err-noargs 2 "window: error: no action given" -- "$tw"
-    check win-implied-new 0 "$(qw -d -c "$tmp/w" -- vi f.txt)" -- "$tw" --dry-run -- vi f.txt
-    check win-implied-new-claude 0 "$(join "$(qw -d -c "$tmp/w" --)" "$(q "${claude[@]}" --effort low "/x 1")")" -- "$tw" --dry-run --low /x 1
+    check win-new-bare 0 "$(join "$(qw -d -c "$tmp/w" --)" "$(q "${claude[@]}")")" -- "$tw" --dry-run
+    check win-new-name 0 "$(join "$(qw -d -c "$tmp/w" -n rev --)" "$(q "${claude[@]}")")" -- "$tw" --dry-run --name rev
+    check win-new-claude 0 "$(join "$(qw -d -c "$tmp/w" --)" "$(q "${claude[@]}" "/mr:review 9")")" -- "$tw" --dry-run /mr:review 9
+    check win-new-name-claude 0 "$(join "$(qw -d -c "$tmp/w" -n rev --)" "$(q "${claude[@]}" --effort low "/mr:review 9")")" -- "$tw" --dry-run --name rev --low /mr:review 9
+    check win-new-name-shell 0 "$(qw -d -c "$tmp/w" -n edit -- vi f.txt)" -- "$tw" --dry-run --name edit -- vi f.txt
+    check win-new-claude-word 0 "$(join "$(qw -d -c "$tmp/w" --)" "$(q "${claude[@]}" "/mar 123")")" -- "$tw" --dry-run claude /mar 123
+    check win-new-name-claude-word 0 "$(join "$(qw -d -c "$tmp/w" -n rev --)" "$(q "${claude[@]}" "/mar 123")")" -- "$tw" --dry-run --name rev claude /mar 123
     check win-err-unknown 2 "pane: error: unknown flag --bogus" -- "$tw" --bogus
-    check win-err-word 2 "window: error: unknown flag bogus" -- "$tw" bogus
+    for args in "" "fix it" "/x 1" "claude fix it" "--low fix it" "--name rev fix it" "--focus --here -- vi f" "--sh" "claude --resume" "--worktree"; do
+        # shellcheck disable=SC2086
+        check "win-same-as-pane: $args" 0 "$(env TMUX_PANE=%9 "$tp" --dry-run --window $args)" -- "$tw" --dry-run $args
+    done
+    check win-err-split 2 "pane: error: --window and --below cannot be combined" -- "$tw" --dry-run --below
+    check win-err-new 2 "window: error: --new was removed" -- "$tw" --dry-run --new rev
     check win-err-rename-noname 2 "window: error: --rename needs a name" -- "$tw" --dry-run --rename
     envargs=(-u TMUX_PANE)
     check win-err-outside-tmux 2 "window: error: not inside tmux" -- "$tw" --dry-run --rename x
@@ -260,15 +261,28 @@ test-dry-run:
     check_raw raw-sh-escaped-quote 0 "$(shell_line "echo 'x' | cat")" "$tp" "--dry-run --sh 'echo '\\''x'\\'' | cat'"
     check_raw raw-sh-partly-quoted 0 "$(shell_line "'a b' c 'd'")" "$tp" "--dry-run --sh 'a b' c 'd'"
     check_raw raw-err-sh-empty 2 "pane: error: --sh needs one quoted command" "$tp" "--dry-run --sh ''"
-    check_raw raw-window-sh 0 "$(qw -d -c "$tmp/w" -n logs -- sh -c "$wrap" pane 'a | b')" "$tw" '--dry-run --new logs --sh a | b'
-    # A leading pane option implies --new.
+    check_raw raw-window-sh 0 "$(qw -d -c "$tmp/w" -n logs -- sh -c "$wrap" pane 'a | b')" "$tw" '--dry-run --name logs --sh a | b'
     for text in "--sh vi notes.txt" "--sh 'vi notes.txt'"; do
-        check_raw "raw-window-implied-new: $text" 0 "$(qw -d -c "$tmp/w" -- sh -c "$wrap" pane 'vi notes.txt')" "$tw" "--dry-run $text"
+        check_raw "raw-window-sh: $text" 0 "$(qw -d -c "$tmp/w" -- sh -c "$wrap" pane 'vi notes.txt')" "$tw" "--dry-run $text"
     done
-    check_raw raw-window-implied-new-name 0 "$(qw -d -c "$tmp/w" -n logs -- sh -c "$wrap" pane 'a | b')" "$tw" '--dry-run --name logs --sh a | b'
     plain="don't stop; fix a > b & \$(touch ran) \`touch ran\` *?"
     check_raw raw-plain 0 "$(prompt_line "$plain")" "$tp" "--dry-run $plain"
     check_raw raw-plain-claude 0 "$(prompt_line "$plain")" "$tp" "--dry-run claude $plain"
+    # /window takes whatever /pane takes.
+    for text in "" "$plain" "claude $plain" "/x $plain" '"fix it"' "is a < b" "^ x" "claude --resume 'a b'" \
+        "--low $plain" "--name 'a b' $plain" "--sh a | b && c" "--sh" "-- vi g*.txt" "< /x:goal $plain"; do
+        check_raw "raw-window-same-as-pane: $text" 0 "$(interp='' feed "$tp" "--dry-run --window $text" --raw)" "$tw" "--dry-run $text"
+    done
+    # Without --dry-run, nothing precedes the marker line; pane gets as far as looking for tmux.
+    envargs=(TMUX_PANE=)
+    for text in "" "  " "fix it"; do
+        check_raw "raw-window-no-options: '$text'" 2 "pane: error: not inside tmux" "$tw" "$text"
+    done
+    envargs=(TMUX_PANE=%9)
+    has raw-window-caret "$tw" '^' 'pane: ^ means' "\"$tp\" --window --sh '<command>'"
+    has raw-window-caret-options "$tw" '--focus --name rev ^' "\"$tp\" --window --focus --name rev --sh '<command>'"
+    check_raw raw-window-err-new 2 "window: error: --new was removed" "$tw" "--new rev $plain"
+    check_raw raw-window-err-new-dry 2 "window: error: --new was removed" "$tw" "--dry-run --new"
     check_raw raw-plain-slash 0 "$(prompt_line "/x $plain")" "$tp" "--dry-run /x $plain"
     check_raw raw-plain-quoted 0 "$(prompt_line "fix it")" "$tp" '--dry-run "fix it"'
     check_raw raw-plain-later-lt 0 "$(prompt_line "is a < b")" "$tp" '--dry-run is a < b'
@@ -286,11 +300,10 @@ test-dry-run:
     check_raw raw-error 2 "pane: error: unknown flag --bogus" "$tp" '--bogus'
     has raw-caret "$tp" '--below ^' 'pane: ^ means' "\"$tp\" --below --sh '<command>'"
     check_raw raw-window-rename 0 "$(q tmux rename-window -t %9 -- 'my win')" "$tw" "--dry-run --rename my win"
-    check_raw raw-window-new 0 "$(join "$(qw -d -c "$tmp/w" --)" "$(q "${claude[@]}")")" "$tw" '--dry-run --new'
-    check_raw raw-window-name 0 "$(qw -d -c "$tmp/w" -n edit -- vi "$HOME/f")" "$tw" '--dry-run --new edit -- vi ~/f'
-    check_raw raw-window-quoted-name 0 "$(qw -d -c "$tmp/w" -n 'a b' -- vi f)" "$tw" "--dry-run --new 'a b' -- vi f"
-    check_raw raw-window-slash 0 "$(join "$(qw -d -c "$tmp/w" --)" "$(q "${claude[@]}" '/x 1')")" "$tw" '--dry-run --new /x 1'
-    check_raw raw-window-empty 2 "window: error: no action given" "$tw" ''
+    check_raw raw-window-new 0 "$(join "$(qw -d -c "$tmp/w" --)" "$(q "${claude[@]}")")" "$tw" '--dry-run '
+    check_raw raw-window-name 0 "$(qw -d -c "$tmp/w" -n edit -- vi "$HOME/f")" "$tw" '--dry-run --name edit -- vi ~/f'
+    check_raw raw-window-quoted-name 0 "$(qw -d -c "$tmp/w" -n 'a b' -- vi f)" "$tw" "--dry-run --name 'a b' -- vi f"
+    check_raw raw-window-slash 0 "$(join "$(qw -d -c "$tmp/w" --)" "$(q "${claude[@]}" '/x 1')")" "$tw" '--dry-run /x 1'
 
     # pane: `<` and --handoff open nothing; they tell the model what to write and how to launch it.
     # The text must come back exactly, and nothing in it may run.
@@ -328,7 +341,7 @@ test-dry-run:
     check_raw prompt-err-too-long 2 "pane: error: the prompt is too long for tmux" "$tp" "$(printf '%013000d' 0)" --dry-run --launch-prompt
     check_raw prompt-err-handoff-too-long 2 "pane: error: the prompt is too long for tmux" "$tp" "--handoff $(printf '%013000d' 0)"
     for s in "$tp" "$tw"; do
-        got="$(printf -- '--new < do it\n' | env TMUX_PANE=%9 "$s" --raw)"
+        got="$(printf -- '< do it\n' | env TMUX_PANE=%9 "$s" --raw)"
         check_eq "prompt-err-cut-short-${s##*/}" "$?:$(grep -c 'pane: error: the text was cut short' <<<"$got")" 2:1
     done
     check_raw prompt-err-request-empty 2 "pane: error: < needs a request after it" "$tp" '--below < '
@@ -342,7 +355,7 @@ test-dry-run:
     evaluated() { join "$(q "$@")" "$(q "${claude[@]}") \"\$(claude -p $(q "$cmd"))\""; }
     cmd="/x:goal it's \$(touch ran) a > b"
     check_raw prompt-command 0 "$(evaluated "${hsplit[@]}")" "$tp" "--dry-run < $cmd"
-    check_raw prompt-command-window 0 "$(join "$(qw -d -c "$tmp/h" -n rev --)" "$(q "${claude[@]}") \"\$(claude -p $(q "$cmd"))\"")" "$tw" "--dry-run --new rev < $cmd"
+    check_raw prompt-command-window 0 "$(join "$(qw -d -c "$tmp/h" -n rev --)" "$(q "${claude[@]}") \"\$(claude -p $(q "$cmd"))\"")" "$tw" "--dry-run --name rev < $cmd"
     has prompt-path-is-a-request "$tp" '--dry-run < /etc/hosts needs a new entry' 'pane: < means'
     has prompt-command-later-is-a-request "$tp" '--dry-run < run /x:goal' 'pane: < means'
     cd "$tmp/h/sub"
@@ -350,13 +363,13 @@ test-dry-run:
     has prompt-start-dir "$tp" '< do it' "The new claude starts in $(cd "$tmp/h" && pwd -P), but you are in $tmp/h/sub."
     has prompt-handoff-here "$tp" '--here --handoff run it' "$tmp/h/sub/.handoffs/" ' --here --launch-brief '
     cd "$tmp/h"
-    has prompt-window-request "$tw" '--new < do it' "\"$tp\" --window --launch-prompt <<"
-    has prompt-window-request-name "$tw" "--new 'a b' --low < do it" "\"$tp\" --window --name a\\ b --low --launch-prompt <<"
-    has prompt-window-handoff "$tw" '--new --handoff do it' "\"$tp\" --window --launch-brief "
-    has prompt-window-handoff-name "$tw" '--new rev --handoff do it' "\"$tp\" --window --name rev --launch-brief "
-    has prompt-window-both "$tw" '--new --handoff < do it' "\"$tp\" --window --launch-both "
-    has prompt-window-both-name "$tw" '--new rev --handoff < do it' "\"$tp\" --window --name rev --launch-both "
-    has prompt-window-awkward "$tw" "--new rev < $awkward" "$awkward"
+    has prompt-window-request "$tw" '< do it' "\"$tp\" --window --launch-prompt <<"
+    has prompt-window-request-name "$tw" "--name 'a b' --low < do it" "\"$tp\" --window --name a\\ b --low --launch-prompt <<"
+    has prompt-window-handoff "$tw" '--handoff do it' "\"$tp\" --window --launch-brief "
+    has prompt-window-handoff-name "$tw" '--name rev --handoff do it' "\"$tp\" --window --name rev --launch-brief "
+    has prompt-window-both "$tw" '--handoff < do it' "\"$tp\" --window --launch-both "
+    has prompt-window-both-name "$tw" '--name rev --handoff < do it' "\"$tp\" --window --name rev --launch-both "
+    has prompt-window-awkward "$tw" "--name rev < $awkward" "$awkward"
     # A misread --name value would hand the request to the shell.
     evil='run $(touch ran)'
     has prompt-name-escaped "$tp" "--window --name my\\ win < $evil" "\"$tp\" --window --name my\\ win --launch-prompt <<" "$evil"
@@ -373,16 +386,13 @@ test-dry-run:
     for name in '"$(git log -1 --format="%h %s")"' '${N:-my win}' '"`echo "a b"`"' "\$'a\\' b'"; do
         check_raw "prompt-err-name-complex: $name" 2 "pane: error: --name is too complex" "$tp" "--window --name $name < $evil"
     done
-    has prompt-window-implied-handoff "$tw" "--handoff $evil" "\"$tp\" --window --launch-brief " "$evil"
-    for text in "--low --new < $evil" "--new< $evil" "--renam $evil" "--rename< $evil"; do
+    has prompt-window-handoff-evil "$tw" "--handoff $evil" "\"$tp\" --window --launch-brief " "$evil"
+    for text in "--low --new < $evil" "--new< $evil" "--renam $evil" "--rename< $evil" "--low --rename $evil"; do
         check_raw "prompt-err-window-malformed: $text" 2 "pane: error: unknown flag" "$tw" "$text"
     done
-    for text in "< $evil" "$evil"; do
-        check_raw "prompt-err-window-malformed: $text" 2 "window: error: unknown flag" "$tw" "$text"
-    done
     check_raw prompt-err-name-joined-lt 2 "pane: error: put a space before <" "$tp" "--window --name rev< $evil"
-    check_raw prompt-err-window-name-joined-lt 2 "pane: error: put a space before <" "$tw" "--new rev< $evil"
-    check_raw prompt-err-window-name-joined-request 2 "pane: error: put a space before <" "$tw" "--new rev<$evil"
+    check_raw prompt-err-window-name-joined-lt 2 "pane: error: put a space before <" "$tw" "--name rev< $evil"
+    check_raw prompt-err-window-name-joined-request 2 "pane: error: put a space before <" "$tw" "--name rev<$evil"
     has prompt-name-quoted-lt "$tp" "--window --name 'a<b' < $evil" "--launch-prompt <<" "$evil"
     chmod a-w "$brief"
     check_raw prompt-err-launch-unwritable 2 "pane: error: cannot write to" "$tp" 'x' --launch-brief "$brief"
@@ -395,7 +405,7 @@ test-dry-run:
     for flag in above:north below:south left:west; do
         check_raw "raw-option-$flag" 0 "$(env TMUX_PANE=%9 "$tp" --dry-run "--${flag%:*}")" "$tp" "--dry-run --${flag%:*} --${flag#*:}"
     done
-    has prompt-window-name-escaped "$tw" "--new my\\ win < $evil" "\"$tp\" --window --name my\\ win --launch-prompt <<" "$evil"
+    has prompt-window-name-escaped "$tw" "--name my\\ win < $evil" "\"$tp\" --window --name my\\ win --launch-prompt <<" "$evil"
     check_raw prompt-err-name-missing 2 "pane: error: --name needs a value" "$tp" "--window --name < $evil"
     check_raw prompt-err-name-missing-handoff 2 "pane: error: --name needs a value" "$tp" "--window --name --handoff $evil"
     check_raw prompt-err-name-unmatched 2 "pane: error: unmatched quote" "$tp" "--window --name 'a < $evil"
@@ -489,7 +499,7 @@ test-integration:
     TMUX_PANE=$p0 "$tw" --rename renamed >/dev/null || echo "FAIL: window --rename exited $?"
     assert rename "$(t display -p -t "$w0" '#{window_name}')" renamed
 
-    (cd "$tmp/sub" && TMUX_PANE=$p0 "$tw" --new w3 -- sleep 300) >/dev/null || echo "FAIL: window --new exited $?"
+    (cd "$tmp/sub" && TMUX_PANE=$p0 "$tw" --name w3 -- sleep 300) >/dev/null || echo "FAIL: window --name exited $?"
     assert new-window "$(t list-windows -F '#{window_name}' | grep -cx w3)" 1
     assert new-window-after-current "$(t display -p -t w3 '#{window_index}')" "$(( $(t display -p -t "$w0" '#{window_index}') + 1 ))"
 
@@ -503,7 +513,7 @@ test-integration:
     dead="$(t list-panes -t "$w0" -F '#{pane_id} #{pane_dead} #{remain-on-exit}' | grep ' 1 on$' | wc -l | tr -d ' ')"
     assert claude-pane-kept-after-exit "$dead" 1
 
-    out="$(TMUX_PANE=$p0 "$tw" --new cw)" || echo "FAIL: window --new claude exited $?"
+    out="$(TMUX_PANE=$p0 "$tw" --name cw)" || echo "FAIL: window claude exited $?"
     sleep 0.5
     assert claude-window-kept-after-exit "$(t display -p -t cw '#{pane_dead} #{remain-on-exit}')" "1 on"
 
@@ -723,8 +733,8 @@ test-live:
     run request "/tmux:pane --window --name request < $job" &
     run handoff "/tmux:pane --window --name handoff --handoff $text" &
     run both "/tmux:pane --window --name both --handoff < a short prompt to run phase 2" &
-    run win "/tmux:window --new win < $job" &
-    run wintext "/tmux:window --new wintext --handoff $text" &
+    run win "/tmux:window --name win < $job" &
+    run wintext "/tmux:window --name wintext --handoff $text" &
     fence="$(printf 'run phase 2\n```\n!`touch %s/injected`\n```!\ntouch %s/injected\n```\nlast line' "$tmp" "$tmp")"
     run fence "/tmux:pane --window --name fence --handoff $fence" &
     run unclear "/tmux:pane --window --name unclear < fix the bug Priya reported in the zephyr importer" &

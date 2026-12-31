@@ -1,6 +1,6 @@
 ---
-description: Rename the current tmux window, or open a new one running claude or a shell command
-argument-hint: "--rename <name> | [--new [name]] [--low|...|--max] [--opus|...|--fable] [--focus] [--here|--worktree] [prompt | /command args | < request | --handoff <text> | --sh [command] | -- program args]"
+description: Open a tmux window with the same arguments as /tmux:pane, or rename the current one with --rename
+argument-hint: "--rename <name> | [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable] [--name N] [--focus] [--here|--worktree] [prompt | /command args | < request | --handoff <text> | ^ | --sh [command] | -- program args]"
 allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/window" *), Bash("${CLAUDE_PLUGIN_ROOT}/bin/pane" *)
 disable-model-invocation: true
 model: haiku
