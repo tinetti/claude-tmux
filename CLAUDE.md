@@ -29,7 +29,7 @@ The tests live inside the `justfile` as bash recipes: add a `check <id> <exit> <
 - `pane --raw` looks for `<` and `--handoff` behind the options. Prompts and `--sh` command lines are passed on in the environment as typed; only options, a `--` payload and `claude -...` go to `$SHELL -c`, which re-enters `pane` with expanded arguments. No other text may reach a shell there: `--sh a && b` once ran `b` outside the pane. The `CLAUDE_TMUX_ARGS_COMPLETE` line in the command files lets the scripts notice when a triple backtick has cut the text short.
 - `pane < request` and `--handoff` also open nothing at first: they print instructions, and the model calls `pane --launch-*` with its text on stdin. The brief's file in `.handoffs/` holds the user's text between the two calls.
 - `pane < /command` is the exception: the script itself runs the command with `claude -p` and launches with its output. Don't have the conversation's model run it instead: `disable-model-invocation` forbids that for many commands.
-- `bin/window --new` only turns an optional name into `--name` and execs `pane --window`. Its `--raw` mode does the same by prepending text. Don't give it a payload grammar of its own.
+- `bin/window` is `pane --window` plus `--rename`: it passes everything else to `pane` unparsed, in `--raw` mode by prepending `--window` to the text. Don't give it options or a payload grammar of its own; the `same-as-pane` cases compare the two.
 
 ## Constraints that are easy to break
 
