@@ -435,10 +435,10 @@ argv+=(-c "${dir//'#'/$hash}")
 argv+=(--)
 
 if [ "$mode" = claude ]; then
-    # The pane marks itself remain-on-exit before claude starts, so even an instant exit
-    # leaves it (dead) until killed with prefix-x.
+    # The pane closes when claude exits with status 0. On any other status or a signal it stays
+    # (dead) until killed with prefix-x. It sets this itself, so even an instant failure is kept.
     # shellcheck disable=SC2016 # expanded by the pane's sh, not here
-    argv+=(sh -c 'tmux set-option -p -t "$TMUX_PANE" remain-on-exit on; exec "$@"' pane)
+    argv+=(sh -c 'tmux set-option -p -t "$TMUX_PANE" remain-on-exit failed; exec "$@"' pane)
     argv+=(env -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION claude)
     [ -z "$effort" ] || argv+=(--effort "$effort")
     [ -z "$model" ] || argv+=(--model "$model")

@@ -35,4 +35,4 @@ Options come before the payload:
 - `/tmux:window --rename <name>`
 - `/tmux:window [--name <n>] [options] [payload]`: the same as `/tmux:pane --window`, with the same options and payloads
 
-Close a finished claude pane with `prefix x`.
+A claude pane closes when claude exits cleanly. If claude fails, the pane stays open so you can read its output; close it with `prefix x`.
