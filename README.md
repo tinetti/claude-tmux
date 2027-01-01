@@ -26,7 +26,7 @@ Requirements: tmux, and bash 3.2 or later (the stock macOS `/bin/bash` is fine).
 | `/pane --below --focus < create a new worktree for phase 2 and then run /execute-spec for it` | A split below running claude, with a prompt that names the actual spec and branch |
 | `/pane --below < /ideation:get-goal-prompt` | A split below running claude, with the `/goal` that command produced as its prompt |
 | `/pane --handoff run phase 2` | A right-hand split running claude with `run phase 2` and a brief written from this conversation |
-| `/window --name reviews --opus /mr:review 9` | A new window named `reviews` running `claude --model opus "/mr:review 9"` |
+| `/window --name reviews --opus /mr:review 9` | A new window named `reviews` running `claude --model opus --name reviews "/mr:review 9"` |
 
 Focus stays in your current pane unless you pass `--focus`. Only you can run these commands: Claude cannot invoke them itself, because they can start any program.
 
@@ -34,7 +34,7 @@ Focus stays in your current pane unless you pass `--focus`. Only you can run the
 
 ```
 /pane [--low|--medium|--high|--xhigh|--max] [--opus|--sonnet|--haiku|--fable]
-        [--above|--below|--left|--right | --window [--name <n>]] [--focus] [--here | --worktree] [--dry-run]
+        [--above|--below|--left|--right | --window] [--name <n>] [--focus] [--here | --worktree] [--dry-run]
         [prompt | /command args | < request | --handoff <text> | --handoff < request | ^ |
          --sh [command line] | -- program [args]]
 ```
@@ -54,7 +54,7 @@ Options come first. The first word that is not an option starts the payload, and
 | `--above`, `--north` | Split above the current pane. |
 | `--below`, `--south` | Split below the current pane. |
 | `--window` | Open a new window right after the current one. |
-| `--name <n>` | Name the new window. Needs `--window`. |
+| `--name <n>` | Name the new claude session (`claude --name <n>`) and, with `--window`, the tmux window. A split running `--` or `--sh` has nothing to name, so that is an error. |
 | `--focus` | Move focus to the new pane or window. |
 | `--here` | Start in Claude's current directory instead of the project root. |
 | `--worktree` | Start at the root of the current worktree instead of the main checkout. |
@@ -119,7 +119,7 @@ Two different placements together, such as `--below` and `--window`, are an erro
 /window [options] [payload]
 ```
 
-- `/window` is `/pane --window`: it takes the same options and payloads, `<`, `--handoff` and `^` included, and opens a new window right after the current one. With nothing after it, the window runs `claude`. Name the window with `--name <n>`: `/window --name tests fix the failing test`.
+- `/window` is `/pane --window`: it takes the same options and payloads, `<`, `--handoff` and `^` included, and opens a new window right after the current one. With nothing after it, the window runs `claude`. Name the window, and the claude session in it, with `--name <n>`: `/window --name tests fix the failing test`.
 - `--rename <name>` opens nothing; it renames the window that holds Claude's pane. Only `--dry-run` can come before it.
 
 Split placements such as `--below` are an error here. `--new [name]` was removed in 0.8.0: leave it out, and use `--name` for the name.
