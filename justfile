@@ -20,8 +20,8 @@ test-dry-run:
     cd "$tmp/w"
     fails=0 passes=0
     envargs=(TMUX_PANE=%9)
-    # claude panes mark themselves remain-on-exit before claude starts.
-    keep='tmux set-option -p -t "$TMUX_PANE" remain-on-exit on; exec "$@"'
+    # claude panes set remain-on-exit before claude starts, so that only a failure keeps them.
+    keep='tmux set-option -p -t "$TMUX_PANE" remain-on-exit failed; exec "$@"'
     claude=(sh -c "$keep" pane env -u CLAUDECODE -u CLAUDE_CODE_CHILD_SESSION claude)
     q() { local s; s="$(printf '%q ' "$@")"; printf '%s' "${s% }"; }
     # check <id> <exit> <expected stdout, or a substring of it when exit != 0> -- <cmd...>
@@ -447,9 +447,10 @@ test-integration:
     mkdir -p "$tmp/sub"
     trap 'tmux -L "$sock" kill-server 2>/dev/null; rm -rf "$tmp"' EXIT
     t() { tmux -L "$sock" "$@"; }
-    # Fake claude that exits at once, so the remain-on-exit pane is observable.
+    # Fake claude that exits at once, with the status in $tmp/status.
     mkdir -p "$tmp/bin"
-    printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/claude"
+    printf '#!/bin/sh\necho fake claude output\nexit "$(cat "%s/status")"\n' "$tmp" >"$tmp/bin/claude"
+    echo 1 >"$tmp/status"
     chmod +x "$tmp/bin/claude"
     # New panes take PATH from the invoking client, so export it for every pane call.
     export PATH="$tmp/bin:$PATH"
@@ -517,14 +518,16 @@ test-integration:
     out="$(TMUX_PANE=$p0 "$tp" --window --name flags --low --opus /x y)"
     assert claude-output-flags "$out" "pane: opened claude in new window: claude --effort low --model opus --name flags /x y"
     sleep 0.5
-    dead="$(t list-panes -t "$w0" -F '#{pane_id} #{pane_dead} #{remain-on-exit}' | grep ' 1 on$' | wc -l | tr -d ' ')"
-    assert claude-pane-kept-after-exit "$dead" 1
+    # A claude that fails leaves a dead pane with its output.
+    assert claude-failed-pane-kept "$(t list-panes -t "$w0" -F '#{pane_dead}' | grep -c 1)" 1
 
     out="$(TMUX_PANE=$p0 "$tw" --name cw)" || echo "FAIL: window claude exited $?"
     sleep 0.5
-    assert claude-window-kept-after-exit "$(t display -p -t cw '#{pane_dead} #{remain-on-exit}')" "1 on"
+    assert claude-failed-window-kept "$(t display -p -t cw '#{pane_dead} #{pane_dead_status}')" "1 1"
+    # tmux scrolls one line into the history to make room for its "Pane is dead" line.
+    assert claude-failed-output-readable "$(t capture-pane -p -S - -t cw | grep -cx 'fake claude output')" 1
 
-    # A claude that exits at once must never lose its pane; repeat, since this was a race.
+    # A claude that fails at once must never lose its pane; repeat, since this was a race.
     kept=0
     for _ in 1 2 3 4 5 6 7 8 9 10; do
         TMUX_PANE=$p0 "$tp" --window --name race /x >/dev/null 2>&1 || true
@@ -532,7 +535,19 @@ test-integration:
         [ "$(t display -p -t race '#{window_name} #{pane_dead}' 2>/dev/null)" = "race 1" ] && kept=$((kept + 1))
         t kill-window -t race 2>/dev/null
     done
-    assert claude-fast-exit-kept "$kept" 10
+    assert claude-fast-failure-kept "$kept" 10
+
+    # A claude that exits cleanly takes its pane or window with it, even if the user keeps dead panes.
+    echo 0 >"$tmp/status"
+    t set-option -gw remain-on-exit on
+    before="$(t list-panes -a -F '#{pane_id}')"
+    TMUX_PANE=$p0 "$tp" /x >/dev/null || echo "FAIL: pane claude exited $?"
+    sleep 0.5
+    assert claude-finished-pane-closed "$(t list-panes -a -F '#{pane_id}')" "$before"
+    TMUX_PANE=$p0 "$tw" --name cwdone >/dev/null || echo "FAIL: window claude exited $?"
+    sleep 0.5
+    assert claude-finished-window-closed "$(t list-panes -a -F '#{pane_id}')" "$before"
+    t set-option -guw remain-on-exit
 
     TMUX_PANE=$p0 "$tp" --window --name semi -- sleep 300 ';' set -g @hit yes >/dev/null 2>&1 || true
     assert semicolon-not-a-tmux-command "$(t show -gqv @hit)" ""
@@ -633,8 +648,8 @@ test-integration:
         (cd "$tmp/h" && echo brief | TMUX_PANE=%999 "$tp" $target --launch-brief "$kept") >/dev/null 2>&1 && echo "FAIL: launch into a dead pane succeeded"
         assert "prompt-failed-launch-keeps-text $target" "$(cat "$kept")" "keep me"
     done
-    # The name reaches both tmux and claude as typed.
-    printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/got"\n' "$tmp" >"$tmp/bin/claude"
+    # The name reaches both tmux and claude as typed. This claude fails, so its window stays.
+    printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/got"\nexit 1\n' "$tmp" >"$tmp/bin/claude"
     TMUX_PANE=$p0 "$tp" --window --name 'n#S x;' /x >/dev/null || echo "FAIL: pane --name exited $?"
     sleep 0.5
     assert name-reaches-claude "$(cat "$tmp/got")" "$(printf '%s\n' --name 'n#S x;' /x)"

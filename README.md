@@ -11,7 +11,7 @@ It adds three slash commands: `/tmux:pane`, `/tmux:window` and `/tmux:help`, whi
 /plugin install tmux@tinetti
 ```
 
-Requirements: tmux, and bash 3.2 or later (the stock macOS `/bin/bash` is fine). Claude Code has to be running inside tmux.
+Requirements: tmux 3.2 or later, and bash 3.2 or later (the stock macOS `/bin/bash` is fine). Claude Code has to be running inside tmux.
 
 ## Examples
 
@@ -108,7 +108,7 @@ Relative paths in a payload resolve from where the pane starts. A file that exis
 
 The child `claude` runs without `CLAUDECODE` set, so it is not treated as a nested session. It does not inherit the parent's model, effort or permission mode; pass flags for those.
 
-When a child `claude` exits, its pane or window stays open as a dead pane (tmux's `remain-on-exit`), so you can read its last output. Close it with `prefix x`. A pane opened with `--` closes when its program exits; one opened with `--sh` leaves a shell open.
+When a child `claude` exits cleanly, as with `/exit`, ctrl-c twice or ctrl-d twice, its pane or window closes. When it fails or is killed by a signal, it stays open as a dead pane (tmux's `remain-on-exit failed`), so you can read its last output. Close it with `prefix x`. A pane opened with `--` closes when its program exits; one opened with `--sh` leaves a shell open.
 
 Two different placements together, such as `--below` and `--window`, are an error, as are `--here` with `--worktree`, and effort or model flags with `--` or `--sh`.
 
